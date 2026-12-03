@@ -548,7 +548,7 @@ namespace VzEmulator
             if (flux == fluxDrivesSelected)
                 return;
             router.Remove(drive);
-            drive = flux ? new FluxDrive() : new Drive();
+            drive = flux ? (IDrive)new FluxDrive() : new Drive();
             fluxDrivesSelected = flux;
             router.Add(drive);
             ConfigureDriveClockSync();

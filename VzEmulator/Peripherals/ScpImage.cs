@@ -112,9 +112,7 @@ namespace VzEmulator.Peripherals
                     SidesPresent = 2;
                     continue;
                 }
-                var capture = ParseTrack(fileContents, offset, entry, entry / 2, side);
-                if (capture != null)
-                    found.Add(capture);
+                ParseTrack(fileContents, offset, entry, entry / 2, side, found);
             }
             Captures = found;
         }
@@ -143,16 +141,16 @@ namespace VzEmulator.Peripherals
             return sum;
         }
 
-        private TrackCapture ParseTrack(byte[] fileContents, int offset, int entry, int track, int side)
+        private void ParseTrack(byte[] fileContents, int offset, int entry, int track, int side, List<TrackCapture> found)
         {
             if (offset + TrackHeaderLength > fileContents.Length)
-                return null;
+                return;
             if (!(fileContents[offset] == 0x54 & fileContents[offset + 1] == 0x52 & fileContents[offset + 2] == 0x4B))
-                return null;
+                return;
 
             int descriptor = offset + RevDescriptorStart;
             if (descriptor + RevDescriptorLength > fileContents.Length)
-                return null;
+                return;
 
             int indexTime = ReadInt32LE(fileContents, descriptor);
             int fluxCount = ReadInt32LE(fileContents, descriptor + 4);
@@ -164,7 +162,7 @@ namespace VzEmulator.Peripherals
             if (dataOffset == 0)
                 fluxStart = descriptor + RevDescriptorsMax * RevDescriptorLength;
             if (fluxStart + fluxCount * FluxValueLength > fileContents.Length)
-                return null;
+                return;
 
             var values = new List<int>();
             long pending = 0;
@@ -181,7 +179,7 @@ namespace VzEmulator.Peripherals
                 pending = 0;
             }
 
-            return new TrackCapture
+            found.Add(new TrackCapture
             {
                 tableEntry = entry,
                 trackNo = track,
@@ -189,7 +187,7 @@ namespace VzEmulator.Peripherals
                 indexTimeUnits = indexTime,
                 fluxCount = fluxCount,
                 fluxValues = values.ToArray()
-            };
+            });
         }
 
         private int ReadInt32LE(byte[] fileContents, int at)

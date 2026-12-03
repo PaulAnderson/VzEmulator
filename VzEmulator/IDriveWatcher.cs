@@ -7,7 +7,7 @@ using VzEmulator.Peripherals;
 
 namespace VzEmulator
 {
-    interface IDriveWatcher
+    public interface IDriveWatcher
     {
         void NotifyDriveStatusChange(DriveStatusChange changeData);
     }

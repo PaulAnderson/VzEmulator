@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 
 namespace VzEmulator.Peripherals
 {
-    enum DriveStatusChangeType
+    public enum DriveStatusChangeType
     {
         Control,
         DataWrite,
@@ -15,7 +15,7 @@ namespace VzEmulator.Peripherals
         ActiveDriveChanged,
     }
 
-    internal class DriveStatusChange
+    public class DriveStatusChange
     {
         public DriveStatusChangeType ChangeType { get; set; }
         public int DriveNumber { get; set; }

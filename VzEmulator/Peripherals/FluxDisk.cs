@@ -25,24 +25,24 @@ namespace VzEmulator.Peripherals
         public string SourceFormat { get; }
         public int TrackCount { get; }
 
-        private List<TrackFlux> trackFlux { get; }
+        private TrackFlux[] trackFlux;
 
         public struct TrackFlux
         {
             public int[] fluxValues;                // spacer-folded intervals, in resolution units
             public long revolutionUnits;            // one revolution, same units
-            public int[] cells;                     // decoded bitmap, 8 cells per byte, null until decoded
+            public byte[] cells;                    // decoded bitmap, 8 cells per byte, null until decoded
             public bool fluxSuperseded;             // set once the drive has written over this track
         }
 
         public FluxDisk()
         {
-            BuildEmptyTracks();
+            trackFlux = BuildEmptyTracks();
         }
 
         public FluxDisk(ScpImage image)
         {
-            BuildEmptyTracks();
+            trackFlux = BuildEmptyTracks();
             SidesPresent = image.SidesPresent;
             RevolutionsPerTrack = image.RevolutionsPerTrack;
             IndexAtCaptureStart = image.IndexAtCaptureStart;
@@ -57,14 +57,14 @@ namespace VzEmulator.Peripherals
             }
         }
 
-        private void BuildEmptyTracks()
+        private TrackFlux[] BuildEmptyTracks()
         {
-            var tracks = new List<TrackFlux>();
+            var tracks = new TrackFlux[Tracks];
             for (int t = 0; t < Tracks; t++)
             {
-                tracks.Add(new TrackFlux { fluxValues = new int[0], revolutionUnits = 0, cells = null, fluxSuperseded = false });
+                tracks[t] = new TrackFlux { fluxValues = new int[0], revolutionUnits = 0, cells = null, fluxSuperseded = false };
             }
-            trackFlux = tracks;
+            return tracks;
         }
 
         private long ResolveRevolutionUnits(int indexTimeUnits, int[] fluxValues)
@@ -91,7 +91,7 @@ namespace VzEmulator.Peripherals
             var cells = new byte[TrackLength];
             if (flux.fluxValues.Length == 0 | flux.revolutionUnits <= 0)
             {
-                flux.cells = cells;
+                trackFlux[track].cells = cells;
                 return cells;
             }
 
@@ -121,7 +121,7 @@ namespace VzEmulator.Peripherals
                 pass++;
             }
 
-            flux.cells = cells;
+            trackFlux[track].cells = cells;
             return cells;
         }
 
@@ -182,7 +182,7 @@ namespace VzEmulator.Peripherals
 
         public void SetContents(int startAddress, byte[] contents, int startIndex = 0, int? length = null)
         {
-            int count = length.HasValue ? length : contents.Length - startIndex;
+            int count = length ?? contents.Length - startIndex;
             for (int i = 0; i < count; i++)
             {
                 WriteDecodedByte(startAddress + i, contents[startIndex + i]);
@@ -201,12 +201,11 @@ namespace VzEmulator.Peripherals
             if (address < 0 | address >= Size)
                 return;
             int track = address / TrackLength;
-            var flux = trackFlux[track];
             //The drive writes encoded bytes, so a write replaces the flux that was there.
             //From here on that track is held as cells; only unwritten tracks keep their flux.
-            flux.cells = DecodeTrack(track);
-            flux.cells[address % TrackLength] = value;
-            flux.fluxSuperseded = true;
+            trackFlux[track].cells = DecodeTrack(track);
+            trackFlux[track].cells[address % TrackLength] = value;
+            trackFlux[track].fluxSuperseded = true;
         }
 
         public byte[] DecodedContents {

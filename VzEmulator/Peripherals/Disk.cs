@@ -291,9 +291,9 @@ namespace VzEmulator.Peripherals
             throw new NotImplementedException();
         }
 
-        void IMemoryAccessor.SetContents(int startAddress, byte[] contents, int startIndex, int? length)
+        public void SetContents(int startAddress, byte[] contents, int startIndex = 0, int? length = null)
         {
-            int count = length.HasValue ? length : this.contents.Length - startAddress;
+            int count = length ?? contents.Length - startIndex;
             if (startAddress + count > this.contents.Length)
                 count = this.contents.Length - startAddress;
             for (int i = 0; i < count; i++)
