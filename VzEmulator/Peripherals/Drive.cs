@@ -7,7 +7,7 @@ using static VzEmulator.Peripherals.Disk;
 
 namespace VzEmulator.Peripherals
 {
-    public class Drive : IPeripheral , IClockSynced
+    public class Drive : IDrive
     {
         const ushort DosInitRoutineAddress = 0x4b08;
         byte lastVal;
@@ -26,8 +26,8 @@ namespace VzEmulator.Peripherals
         bool inDosInitRoutine = false;
         bool writeProtect = false;
         Disk[] diskContent = { new Disk(), new Disk() };
-        public Disk Disk0 => diskContent[0];
-        public Disk Disk1 => diskContent[1];
+        public IMemoryAccessor Disk0 => diskContent[0];
+        public IMemoryAccessor Disk1 => diskContent[1];
 
         byte activeDrive;
 
@@ -327,6 +327,17 @@ namespace VzEmulator.Peripherals
         public void LoadDiskImage(string fileName)
         {
             diskContent[activeDrive].LoadDiskImage(fileName);
+        }
+
+        public void LoadFluxImage(ScpImage image)
+        {
+            //This drive holds a sector-level medium. The machine picks FluxDrive for flux files.
+            throw new Exception($"Cannot load a flux image on a sector-level drive.");
+        }
+
+        public void AttachDriveWatcher(IDriveWatcher watcher)
+        {
+            DriveStatusChangeEvent += (object sender, DriveStatusChange e) => watcher.NotifyDriveStatusChange(e);
         }
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {

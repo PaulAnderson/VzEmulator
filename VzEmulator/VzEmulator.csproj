@@ -162,7 +162,11 @@
     <Compile Include="Z80DotNetClockSynchronizer.cs" />
     <Compile Include="Z80dotNetCpuAdapter.cs" />
     <Compile Include="Z80dotNetMemoryAccessor.cs" />
+    <Compile Include="IDrive.cs" />
     <Compile Include="Peripherals\Disk.cs" />
+    <Compile Include="Peripherals\FluxDisk.cs" />
+    <Compile Include="Peripherals\FluxDrive.cs" />
+    <Compile Include="Peripherals\ScpImage.cs" />
     <Compile Include="Peripherals\Drive.cs" />
     <Compile Include="Peripherals\IPeripheral.cs" />
     <Compile Include="Peripherals\MemoryLatch.cs" />

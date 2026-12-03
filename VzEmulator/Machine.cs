@@ -24,7 +24,8 @@ namespace VzEmulator
         private bool resetting;
         private InstructionTracer tracer;
         private readonly PeripheralRouter router = new PeripheralRouter();
-        private readonly Drive drive = new Drive();
+        private IDrive drive = new Drive();
+        private IDriveWatcher attachedDriveWatcher;
         
         private readonly Rom rom = new Rom();
         private IMemoryAccessor memory;
@@ -59,7 +60,7 @@ namespace VzEmulator
         public double InstructionCount { get; set; }
         public double ClockCycleCount { get; set; }
         
-        public Drive Drive => drive;
+        public IDrive Drive => drive;
         public bool TraceEnabled { get; set; }
         public bool ClockSynced
         {
@@ -98,8 +99,7 @@ namespace VzEmulator
             //todo a list of clock synced devices
             ((IClockSynced)sound).ClockSyncEnabled = true;
             ((IClockSynced)sound).ClockFrequency = VzConstants.ClockFrequencyMhz;
-            ((IClockSynced)drive).ClockSyncEnabled = false;
-            ((IClockSynced)drive).ClockFrequency = VzConstants.ClockFrequencyMhz;
+            ConfigureDriveClockSync();
             ((IClockSynced)Keyboard).ClockSyncEnabled = false;
             ((IClockSynced)Keyboard).ClockFrequency = VzConstants.ClockFrequencyMhz;
 
@@ -529,7 +529,31 @@ namespace VzEmulator
 
         internal void AttachDriveWatcher(IDriveWatcher watcher)
         {
-            drive.DriveStatusChangeEvent += (object sender, DriveStatusChange e) => watcher.NotifyDriveStatusChange(e);
+            attachedDriveWatcher = watcher;
+            drive.AttachDriveWatcher(watcher);
+        }
+
+        private void ConfigureDriveClockSync()
+        {
+            ((IClockSynced)drive).ClockSyncEnabled = false;
+            ((IClockSynced)drive).ClockFrequency = VzConstants.ClockFrequencyMhz;
+        }
+
+        //The drive type follows the kind of medium, so both types cannot be registered at once.
+        private bool fluxDrivesSelected = false;
+        public bool FluxDrivesSelected => fluxDrivesSelected;
+
+        public void UseFluxDrives(bool flux)
+        {
+            if (flux == fluxDrivesSelected)
+                return;
+            router.Remove(drive);
+            drive = flux ? new FluxDrive() : new Drive();
+            fluxDrivesSelected = flux;
+            router.Add(drive);
+            ConfigureDriveClockSync();
+            if (attachedDriveWatcher != null)
+                drive.AttachDriveWatcher(attachedDriveWatcher);
         }
 
         internal void SetClockSync(bool clockSynced)

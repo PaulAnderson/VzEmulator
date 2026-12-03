@@ -342,7 +342,17 @@ namespace VzEmulator
 
         public void LoadDiskImage(string fileName)
         {
-            _machine.Drive.LoadDiskImage(fileName);
+            var fileContents = File.ReadAllBytes(fileName);
+            if (ScpImage.IsScpFormat(fileContents))
+            {
+                _machine.UseFluxDrives(true);
+                _machine.Drive.LoadFluxImage(new ScpImage(fileContents));
+            }
+            else
+            {
+                _machine.UseFluxDrives(false);
+                _machine.Drive.LoadDiskImage(fileName);
+            }
         }
 
         internal IPrinterOutput GetPrinterOutput()

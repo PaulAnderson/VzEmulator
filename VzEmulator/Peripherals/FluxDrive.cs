@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using static VzEmulator.Peripherals.FluxDisk;
+
+namespace VzEmulator.Peripherals
+{
+    public class FluxDrive : IDrive
+    {
+        //A disk drive that reads a flux medium (FluxDisk) instead of a sector-level .dsk.
+        //The port contract is the same as Drive.cs so the VZ ROM sees the same hardware;
+        //what differs is that the medium holds magnetic flux and decodes it to cells.
+
+        const ushort DosInitRoutineAddress = 0x4b08;
+        byte lastVal;
+        int diskCurrentTrack = 5;
+        int diskLocationOntrack = 0;
+        int lastStepNo;
+        int lastStepNo2;
+        int? prevFileIndex = null;
+        int diskReadsDebugged = 0;
+        bool inDosInitRoutine = false;
+        bool writeProtect = false;
+        bool prevWriteEnable = false;
+        byte writeBitNo = 0;
+        byte firstHalfBit = 0;
+        byte currentWritingByte = 0;
+        int bytesWritten = 0;
+        List<byte> writeLog = new List<byte>();
+        byte activeDrive;
+
+        FluxDisk[] diskContent = { new FluxDisk(), new FluxDisk() };
+        public IMemoryAccessor Disk0 => diskContent[0];
+        public IMemoryAccessor Disk1 => diskContent[1];
+
+        public Tuple<ushort, ushort> PortRange { get; set; }
+
+        public Tuple<ushort, ushort> MemoryRange { get; set; }
+
+        public bool DebugEnabled { get; set; } = false;
+
+        decimal IClockSynced.ClockFrequency { get; set; }
+        bool IClockSynced.ClockSyncEnabled { get; set; }
+        int currentClockCycles;
+        int lastRead12ClockCycles;
+
+        public FluxDrive()
+        {
+            PortRange = new Tuple<ushort, ushort>(0x10, 0x1f);
+            MemoryRange = new Tuple<ushort, ushort>(DosInitRoutineAddress, DosInitRoutineAddress);
+        }
+
+        public byte? HandleMemoryRead(ushort address)
+        {
+            if (address == DosInitRoutineAddress)
+            {
+                inDosInitRoutine = true;
+            }
+            return null;
+        }
+
+        public bool HandleMemoryWrite(ushort address, byte value)
+        {
+            return false;
+        }
+
+        public byte? HandlePortRead(ushort address)
+        {
+            byte value = 0;
+
+            if (address == 0x11)
+            {
+                inDosInitRoutine = false;
+
+                int fileIndex = (diskCurrentTrack * diskContent[activeDrive].TrackLength) + (diskLocationOntrack / 8);
+                if (fileIndex < 0) fileIndex = 0;
+                if (fileIndex > diskContent[activeDrive].Length - 1) fileIndex = diskContent[activeDrive].Length - 1;
+
+                value = diskContent[activeDrive][fileIndex];
+
+                if (!prevFileIndex.HasValue || prevFileIndex != fileIndex)
+                {
+                    if (diskReadsDebugged >= 15)
+                    {
+                        diskReadsDebugged = 0;
+                        if (DebugEnabled) Console.WriteLine();
+                    }
+                    if (DebugEnabled) Console.Write("Flux Read : {0:X4}: {1:X2} ", fileIndex, value);
+                }
+                prevFileIndex = fileIndex;
+                return value;
+            }
+            if (address == 0x12)
+            {
+                value = lastVal;
+                if (currentClockCycles - lastRead12ClockCycles > 35 | currentClockCycles - lastRead12ClockCycles < 0)
+                {
+                    lastRead12ClockCycles = currentClockCycles;
+
+                    value ^= 0x80;
+                    lastVal = value;
+                    if (value == 0x80)
+                    {
+                        if (!prevWriteEnable)
+                        {
+                            diskLocationOntrack++;
+                            if (diskLocationOntrack >= (diskContent[activeDrive].TrackLength * 8))
+                                diskLocationOntrack = 0;
+                        }
+                    }
+                }
+                return value;
+            }
+            if (address == 0x13)
+            {
+                if (writeProtect)
+                    return 0x80;
+                else
+                    return 0x00;
+            }
+
+            return null;
+        }
+
+        public void HandlePortWrite(ushort address, byte value)
+        {
+            if (address == 0x10)
+            {
+                var previousActiveDrive = activeDrive;
+                if ((value & 0x10) == 0x10) activeDrive = 0;
+                else if ((value & 0x80) == 0x80) activeDrive = 1;
+                if (previousActiveDrive != activeDrive)
+                {
+                    OnActiveDriveChanged(activeDrive);
+                }
+
+                byte stepNo = (byte)(value & 0x0F);
+                Step(stepNo);
+
+                byte writeControl = (byte)(value & 0xF0);
+                Write(writeControl);
+            }
+        }
+
+        private void Write(byte value)
+        {
+            bool isWriteEnable = !((value & 0x40) == 0x40);
+
+            if (isWriteEnable)
+            {
+                if (!prevWriteEnable)
+                {
+                    currentWritingByte = 0;
+                    writeBitNo = 0;
+                    firstHalfBit = 0;
+
+                    if (inDosInitRoutine)
+                    {
+                        diskLocationOntrack = 0;
+                    }
+                    else
+                    {
+                        int writeOffset = 2;
+                        diskLocationOntrack = ((int)(Math.Ceiling(diskLocationOntrack / 8.0) + writeOffset) * 8);
+                    }
+
+                    bytesWritten = 0;
+                    writeLog.Clear();
+                }
+                else
+                {
+                    if ((writeBitNo & 1) == 0)
+                    {
+                        firstHalfBit = (byte)((value & 0x20) >> 5);
+                    }
+                    else
+                    {
+                        byte thisHalfBit = (byte)((value & 0x20) >> 5);
+                        byte xorResult = (byte)(firstHalfBit ^ thisHalfBit);
+                        byte shiftedResult = (byte)(xorResult << 7 - (writeBitNo / 2));
+                        currentWritingByte |= shiftedResult;
+                    }
+                    if (writeBitNo == 15)
+                    {
+                        int fileIndex = (diskCurrentTrack * diskContent[activeDrive].TrackLength) + (diskLocationOntrack / 8);
+                        if (fileIndex < 0) fileIndex = 0;
+                        if (fileIndex > diskContent[activeDrive].Length - 1)
+                            fileIndex = diskContent[activeDrive].Length - 1;
+
+                        //The medium holds flux, so a written byte replaces the flux under the head.
+                        diskContent[activeDrive][fileIndex] = currentWritingByte;
+                        writeLog.Add(currentWritingByte);
+                        if (DebugEnabled)
+                        {
+                            if ((bytesWritten & 0x0F) == 0x0)
+                            {
+                                Console.WriteLine();
+                                Console.Write("Flux Write: {0:X4}: ", fileIndex);
+                            }
+                            Console.Write("{0:X2} ", currentWritingByte);
+                        }
+
+                        diskLocationOntrack += 8;
+                        bytesWritten++;
+                        writeBitNo = 0;
+                        currentWritingByte = 0;
+                        firstHalfBit = 0;
+
+                        if (diskLocationOntrack >= (diskContent[activeDrive].TrackLength * 8))
+                            diskLocationOntrack = 0;
+                    }
+                    else
+                    {
+                        writeBitNo++;
+                    }
+                }
+            }
+            else
+            {
+                if (prevWriteEnable)
+                {
+                    Console.WriteLine($"Flux Write {bytesWritten} to Track {diskCurrentTrack} end at byte {diskLocationOntrack / 8}");
+                    if (writeLog.Count == 140)
+                    {
+                        try
+                        {
+                            var writeEndPosition = (diskCurrentTrack * diskContent[activeDrive].TrackLength) + (diskLocationOntrack / 8);
+                            var sectorsWritten = ProbeSectors().FindSoftSectors(false, writeEndPosition - writeLog.Count - 15, writeEndPosition);
+                            var sector = sectorsWritten.First();
+                            Console.WriteLine($"Track {sector.trackNo} Sector {sector.sectorNo}");
+                            OnWrite(sector.trackNo, sector.sectorNo, writeLog.ToArray(), writeEndPosition - writeLog.Count);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            prevWriteEnable = isWriteEnable;
+        }
+
+        private Disk ProbeSectors()
+        {
+            //FindSoftSectors belongs to the sector-level Disk, so the decoded medium is handed
+            //to it to find what was written.
+            var probe = new Disk();
+            probe.SetContents(0, diskContent[activeDrive].DecodedContents);
+            return probe;
+        }
+
+        private void Step(byte stepNo)
+        {
+            if ((stepNo == 1 && lastStepNo == 9 && lastStepNo2 == 8)
+                                | (stepNo == 4 && lastStepNo == 6 && lastStepNo2 == 2))
+            {
+                diskCurrentTrack += 1;
+                if (diskCurrentTrack > (diskContent[activeDrive].Tracks - 1)) diskCurrentTrack = diskContent[activeDrive].Tracks - 1;
+                OnTrackUpdated();
+            }
+            if ((stepNo == 8 && lastStepNo == 9 && lastStepNo2 == 1) |
+                    (stepNo == 2 && lastStepNo == 6 && lastStepNo2 == 4))
+            {
+                diskCurrentTrack -= 1;
+                if (diskCurrentTrack < 0) diskCurrentTrack = 0;
+                OnTrackUpdated();
+            }
+            lastStepNo2 = lastStepNo;
+            lastStepNo = stepNo;
+        }
+
+        public void LoadFluxImage(ScpImage image)
+        {
+            diskContent[activeDrive] = new FluxDisk(image);
+            diskCurrentTrack = 0;
+            diskLocationOntrack = 0;
+            prevFileIndex = null;
+            if (DebugEnabled)
+                Console.WriteLine($"Flux image loaded: {image.Captures.Count} tracks, {image.SidesPresent} side(s) present");
+        }
+
+        public void LoadDiskImage(string fileName)
+        {
+            LoadFluxImage(new ScpImage(File.ReadAllBytes(fileName)));
+        }
+
+        public void SaveDiskImage(string fileName, bool reFormat = false)
+        {
+            //A flux medium can only be written back as a sector image if nothing is dropped.
+            var medium = diskContent[activeDrive];
+            var candidate = new Disk();
+            candidate.SetContents(0, medium.DecodedContents);
+            var sectors = candidate.FindSoftSectors(false).ToList();
+
+            int tracksWithFlux = 0;
+            for (int t = 0; t < medium.Tracks; t++)
+            {
+                if (medium.HasFlux(t))
+                    tracksWithFlux++;
+            }
+            int completeTracks = 0;
+            foreach (var group in sectors.GroupBy(s => s.trackNo))
+            {
+                if (group.Count() == 16)
+                    completeTracks++;
+            }
+            if (completeTracks < tracksWithFlux)
+            {
+                throw new Exception($"Cannot save this flux image as a disk image: {tracksWithFlux - completeTracks} of {tracksWithFlux} tracks do not decode to complete sectors.");
+            }
+            candidate.ReformatAndSaveDiskImage(fileName);
+        }
+
+        public void AttachDriveWatcher(IDriveWatcher watcher)
+        {
+            DriveStatusChangeEvent += (object sender, DriveStatusChange e) => watcher.NotifyDriveStatusChange(e);
+        }
+
+        protected void OnTrackUpdated()
+        {
+            diskLocationOntrack = 0;
+            if (DebugEnabled) Console.WriteLine("Disk Track: {0}", diskCurrentTrack);
+
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.Control,
+                CurrentTrack = diskCurrentTrack
+            });
+        }
+        protected void OnWrite(int track, int sector, byte[] data, int writeStartPosition)
+        {
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.DataWrite,
+                CurrentTrack = track,
+                CurrentSector = sector,
+                bytesWritten = data,
+                DriveNumber = activeDrive,
+                DataLocation = writeStartPosition
+            });
+        }
+        protected void OnActiveDriveChanged(byte activeDrive)
+        {
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.ActiveDriveChanged,
+                DriveNumber = activeDrive
+            });
+        }
+        internal event EventHandler<DriveStatusChange> DriveStatusChangeEvent;
+
+        internal void OnDriveStatusChangeEvent(DriveStatusChange e)
+        {
+            DriveStatusChangeEvent?.Invoke(this, e);
+        }
+
+        public void Reset()
+        {
+            //do nothing
+        }
+
+        void IClockSynced.ProcessClockCycles(int periodLengthInCycles)
+        {
+            int maxClockCycles = (int)(((IClockSynced)this).ClockFrequency * 1000000);
+            currentClockCycles += periodLengthInCycles;
+            if (currentClockCycles > maxClockCycles)
+            {
+                currentClockCycles -= maxClockCycles;
+            }
+        }
+    }
+}

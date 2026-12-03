@@ -20,6 +20,14 @@ namespace VzEmulator.Peripherals
             return this;
         }
 
+        public PeripheralRouter Remove(IPeripheral peripheral)
+        {
+            //Two devices claiming the same port range would both be visited on writes,
+            //so swapping one out has to remove the other first.
+            AttachedDevices.Remove(peripheral);
+            return this;
+        }
+
         public byte? HandlePortRead(ushort address)
         {
             foreach (var device in AttachedDevices)

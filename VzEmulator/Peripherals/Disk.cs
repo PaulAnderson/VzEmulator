@@ -293,7 +293,13 @@ namespace VzEmulator.Peripherals
 
         void IMemoryAccessor.SetContents(int startAddress, byte[] contents, int startIndex, int? length)
         {
-            throw new NotImplementedException();
+            int count = length.HasValue ? length : this.contents.Length - startAddress;
+            if (startAddress + count > this.contents.Length)
+                count = this.contents.Length - startAddress;
+            for (int i = 0; i < count; i++)
+            {
+                this.contents[startAddress + i] = contents[startIndex + i];
+            }
         }
     }
 }
