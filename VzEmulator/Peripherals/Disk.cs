@@ -189,6 +189,10 @@ namespace VzEmulator.Peripherals
             //search for GAP1, IDAM and GAP2 in contents array
             for (int i=startPos;i<=endPos;i++)
             {
+                //A sector is read as GAP1, IDAM, GAP2, 128 data bytes and a data checksum, so a
+                //start this close to the end of the image would read past it.
+                if (i + 159 > endPos)
+                    break;
                 bool gap1Found = false;
                 int gap1Lenth=14;//default
                 if (!(contents[i] == 0x80)) continue;

@@ -229,6 +229,29 @@ namespace VzEmulator
             }
         }
 
+        private void convertDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Read a flux capture and write the same disk as a disk image, in one step.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "scp", Filter = "SuperCard Pro flux files (*.scp)|*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            var saveDlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk image files (*.dsk)|*.dsk" };
+            if (saveDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            try
+            {
+                toolStripStatusLabel1.Text = Presenter.ConvertDiskImage(openDlg.FileName, saveDlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
         private void openMemoryImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var dlg = new OpenFileDialog();

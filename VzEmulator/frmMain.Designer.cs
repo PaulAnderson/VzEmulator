@@ -34,6 +34,7 @@
             this.openDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.reformatDiskSectorsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openvzFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveBasicProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -135,6 +136,7 @@
             this.openDiskImageToolStripMenuItem,
             this.saveDiskImageToolStripMenuItem,
             this.reformatDiskSectorsToolStripMenuItem,
+            this.convertDiskImageToolStripMenuItem,
             this.openvzFileToolStripMenuItem,
             this.saveBasicProgramToolStripMenuItem,
             this.saveMachinecodeProgramToolStripMenuItem,
@@ -175,7 +177,15 @@
             this.reformatDiskSectorsToolStripMenuItem.ToolTipText = "Reformat the current drive content into standard sector format and save it to a d" +
     "isk image file";
             this.reformatDiskSectorsToolStripMenuItem.Click += new System.EventHandler(this.reformatDiskSectorsToolStripMenuItem_Click);
-            // 
+            //
+            // convertDiskImageToolStripMenuItem
+            //
+            this.convertDiskImageToolStripMenuItem.Name = "convertDiskImageToolStripMenuItem";
+            this.convertDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.convertDiskImageToolStripMenuItem.Text = "Convert disk image";
+            this.convertDiskImageToolStripMenuItem.ToolTipText = "Read a SuperCard Pro .scp flux capture and write the same disk as a .dsk disk image file. Tracks that do not decode to complete sectors, and data between tracks, are reported instead of dropped.";
+            this.convertDiskImageToolStripMenuItem.Click += new System.EventHandler(this.convertDiskImageToolStripMenuItem_Click);
+            //
             // openvzFileToolStripMenuItem
             // 
             this.openvzFileToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.OpenVzFile;
@@ -866,6 +876,7 @@
         private System.Windows.Forms.ToolStripMenuItem Clock5ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem Clock6ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem convertDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;

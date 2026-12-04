@@ -302,6 +302,28 @@ namespace VzEmulator
             }
         }
 
+        //Convert a flux capture to a disk image without running the machine. The summary is
+        //returned so the caller can say what happened; when the conversion cannot be done
+        //without dropping data the bytes that failed are shown marked, next to the layout.
+        internal string ConvertDiskImage(string fluxFileName, string dskFileName)
+        {
+            var image = new ScpImage(File.ReadAllBytes(fluxFileName));
+            var medium = new FluxDisk(image);
+            var report = DiskConverter.Analyse(medium);
+            if (report.Writable)
+            {
+                DiskConverter.WriteDiskImage(medium, dskFileName);
+                return report.Summary;
+            }
+
+            var byteView = new frmMemoryView(medium, $"Flux image {Path.GetFileName(fluxFileName)}, data that did not decode is marked");
+            byteView.MarkAddresses(report.MarkAddresses);
+            byteView.Show();
+            var layoutView = new frmDiskLayout(report, $"Disk layout of {Path.GetFileName(fluxFileName)}");
+            layoutView.Show();
+            return report.Summary;
+        }
+
         internal void ToggleUseFixedScaling()
         {
             if (graphicsPainter != null)

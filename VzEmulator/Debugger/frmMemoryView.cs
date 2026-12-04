@@ -77,6 +77,14 @@ namespace VzEmulator
             ClearScreen();
         }
 
+        //Addresses the caller already knows are worth looking at, marked in the same way a
+        //search is marked. RefreshScreen maps only the visible window, so a large set is safe.
+        public void MarkAddresses(IEnumerable<int> addresses)
+        {
+            foreach (var address in addresses)
+                SearchResults.Add(address);
+        }
+
         private void pictureBox1_MouseWheel(object sender,  MouseEventArgs e)
         {
             Scroll(e.Delta);

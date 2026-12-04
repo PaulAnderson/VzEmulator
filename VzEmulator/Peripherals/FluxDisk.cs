@@ -11,10 +11,14 @@ namespace VzEmulator.Peripherals
         //The drive asks this medium for a transition at a cell; the cell grid is the same
         //one the VZ ROM decodes bit pairs from, so a flux capture and a .dsk describe
         //the same medium at different resolutions.
+        //Flux is held per half-step position, because that is where a real disk holds it.
+        //The byte view stays the 40-track .dsk shape: a half-step position is reachable
+        //through PositionCells, not through an address, because a .dsk has no slot for it.
 
         public int Size = 99200;
         public int TrackLength = 2480;
         public int Tracks = 40;
+        public const int Positions = 80;   // Tracks * 2, half-step positions indexed as ScpImage table entries
         public const int CellsPerTrack = 19840;     // TrackLength * 8, one cell per encoded bit
         public const int MaxSaneRevolutionUnits = 100000000;
         public const int MaxWrappedPasses = 4;
@@ -23,9 +27,9 @@ namespace VzEmulator.Peripherals
         public int RevolutionsPerTrack { get; }
         public bool IndexAtCaptureStart { get; }
         public string SourceFormat { get; }
-        public int TrackCount { get; }
+        public int PositionsCaptured { get; }
 
-        private TrackFlux[] trackFlux;
+        private TrackFlux[] positionFlux;
 
         public struct TrackFlux
         {
@@ -37,34 +41,34 @@ namespace VzEmulator.Peripherals
 
         public FluxDisk()
         {
-            trackFlux = BuildEmptyTracks();
+            positionFlux = BuildEmptyPositions();
         }
 
         public FluxDisk(ScpImage image)
         {
-            trackFlux = BuildEmptyTracks();
+            positionFlux = BuildEmptyPositions();
             SidesPresent = image.SidesPresent;
             RevolutionsPerTrack = image.RevolutionsPerTrack;
             IndexAtCaptureStart = image.IndexAtCaptureStart;
             SourceFormat = "SuperCard Pro flux capture";
             foreach (var capture in image.Captures)
             {
-                if (capture.trackNo < 0 | capture.trackNo >= Tracks)
+                if (capture.position < 0 | capture.position >= Positions)
                     continue;
-                trackFlux[capture.trackNo].fluxValues = capture.fluxValues;
-                trackFlux[capture.trackNo].revolutionUnits = ResolveRevolutionUnits(capture.indexTimeUnits, capture.fluxValues);
-                TrackCount++;
+                positionFlux[capture.position].fluxValues = capture.fluxValues;
+                positionFlux[capture.position].revolutionUnits = ResolveRevolutionUnits(capture.indexTimeUnits, capture.fluxValues);
+                PositionsCaptured++;
             }
         }
 
-        private TrackFlux[] BuildEmptyTracks()
+        private TrackFlux[] BuildEmptyPositions()
         {
-            var tracks = new TrackFlux[Tracks];
-            for (int t = 0; t < Tracks; t++)
+            var positions = new TrackFlux[Positions];
+            for (int p = 0; p < Positions; p++)
             {
-                tracks[t] = new TrackFlux { fluxValues = new int[0], revolutionUnits = 0, cells = null, fluxSuperseded = false };
+                positions[p] = new TrackFlux { fluxValues = new int[0], revolutionUnits = 0, cells = null, fluxSuperseded = false };
             }
-            return tracks;
+            return positions;
         }
 
         private long ResolveRevolutionUnits(int indexTimeUnits, int[] fluxValues)
@@ -82,16 +86,18 @@ namespace VzEmulator.Peripherals
             return sum;
         }
 
-        private byte[] DecodeTrack(int track)
+        private byte[] DecodePosition(int position)
         {
-            var flux = trackFlux[track];
+            if (position < 0 | position >= Positions)
+                return new byte[TrackLength];
+            var flux = positionFlux[position];
             if (flux.cells != null)
                 return flux.cells;
 
             var cells = new byte[TrackLength];
             if (flux.fluxValues.Length == 0 | flux.revolutionUnits <= 0)
             {
-                trackFlux[track].cells = cells;
+                positionFlux[position].cells = cells;
                 return cells;
             }
 
@@ -100,17 +106,17 @@ namespace VzEmulator.Peripherals
             //A capture that did not start at the index has the index pulse one revolution-time in.
             long indexPos = IndexAtCaptureStart ? 0 : revUnits;
 
-            long position = 0;
+            long cursor = 0;
             int pass = 0;
-            while (position < revUnits & pass < MaxWrappedPasses)
+            while (cursor < revUnits & pass < MaxWrappedPasses)
             {
                 foreach (var interval in flux.fluxValues)
                 {
-                    position += interval;
-                    if (position >= revUnits)
+                    cursor += interval;
+                    if (cursor >= revUnits)
                         //The index is a reference point, not a magnetic transition.
                         break;
-                    long relative = (position - indexPos) % revUnits;
+                    long relative = (cursor - indexPos) % revUnits;
                     if (relative < 0)
                         relative += revUnits;
                     int cell = (int)(relative * CellsPerTrack / revUnits);
@@ -121,16 +127,21 @@ namespace VzEmulator.Peripherals
                 pass++;
             }
 
-            trackFlux[track].cells = cells;
+            positionFlux[position].cells = cells;
             return cells;
         }
 
-        public bool TransitionAt(int track, int cell)
+        public byte[] PositionCells(int position)
         {
-            if (track < 0 | track >= Tracks)
+            return DecodePosition(position);
+        }
+
+        public bool TransitionAt(int position, int cell)
+        {
+            if (position < 0 | position >= Positions)
                 return false;
             cell = ((cell % CellsPerTrack) + CellsPerTrack) % CellsPerTrack;
-            var cells = DecodeTrack(track);
+            var cells = DecodePosition(position);
             return (cells[cell / 8] & (0x80 >> (cell & 7))) != 0;
         }
 
@@ -160,11 +171,11 @@ namespace VzEmulator.Peripherals
 
         public int Length { get { return Size; } }
 
-        public bool HasFlux(int track)
+        public bool HasFlux(int position)
         {
-            if (track < 0 | track >= Tracks)
+            if (position < 0 | position >= Positions)
                 return false;
-            var flux = trackFlux[track];
+            var flux = positionFlux[position];
             if (flux.fluxSuperseded)
                 return true;
             return flux.fluxValues.Length > 0;
@@ -193,19 +204,20 @@ namespace VzEmulator.Peripherals
         {
             if (address < 0 | address >= Size)
                 return 0;
-            return DecodeTrack(address / TrackLength)[address % TrackLength];
+            //The byte view is the .dsk shape, so an address reaches the full-step position of its track.
+            return DecodePosition((address / TrackLength) * 2)[address % TrackLength];
         }
 
         private void WriteDecodedByte(int address, byte value)
         {
             if (address < 0 | address >= Size)
                 return;
-            int track = address / TrackLength;
+            int position = (address / TrackLength) * 2;
             //The drive writes encoded bytes, so a write replaces the flux that was there.
-            //From here on that track is held as cells; only unwritten tracks keep their flux.
-            trackFlux[track].cells = DecodeTrack(track);
-            trackFlux[track].cells[address % TrackLength] = value;
-            trackFlux[track].fluxSuperseded = true;
+            //From here on that position is held as cells; only unwritten positions keep their flux.
+            positionFlux[position].cells = DecodePosition(position);
+            positionFlux[position].cells[address % TrackLength] = value;
+            positionFlux[position].fluxSuperseded = true;
         }
 
         public byte[] DecodedContents {
@@ -214,7 +226,7 @@ namespace VzEmulator.Peripherals
                 var all = new byte[Size];
                 for (int t = 0; t < Tracks; t++)
                 {
-                    DecodeTrack(t).CopyTo(all, t * TrackLength);
+                    DecodePosition(t * 2).CopyTo(all, t * TrackLength);
                 }
                 return all;
             }

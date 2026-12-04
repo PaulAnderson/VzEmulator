@@ -11,6 +11,9 @@ namespace VzEmulator.Peripherals
         //Header and table values are little-endian. Flux values are big-endian.
         //A flux image holds the time between magnetic transitions, not encoded bytes,
         //so it can hold what a sector-level .dsk cannot: copy protection, weak bits, odd gaps.
+        //Table entry n is position n: track n/2 at half-step n%2. The odd entries are a second
+        //head only when the header says both heads were used; otherwise they are the half-step
+        //positions a copy-protected disk is written at, and they must be kept.
 
         public const int HeaderLength = 0x10;
         public const int TrackTableStart = 0x10;
@@ -37,15 +40,17 @@ namespace VzEmulator.Peripherals
         public int Flags { get; }
         public int PrimarySide { get; }
         public int SidesPresent { get; }
+        public int PositionsPresent { get; }              // distinct table entries holding flux
         public bool IndexAtCaptureStart { get; }
         public bool ChecksumValid { get; }
         public List<TrackCapture> Captures { get; }
 
         public struct TrackCapture
         {
-            public int tableEntry;
-            public int trackNo;                       // emulator track, tableEntry / 2
-            public int side;
+            public int position;                      // table entry, the addressable half-step position
+            public int halfStep;                      // position % 2, non-zero for data between tracks
+            public int trackNo;                       // emulator track, position / 2
+            public int side;                          // only meaningful when two heads were captured
             public int indexTimeUnits;                // declared length of one revolution
             public int fluxCount;                     // raw values in the file, before spacer folding
             public int[] fluxValues;                  // spacer-folded intervals, in resolution units
@@ -100,21 +105,26 @@ namespace VzEmulator.Peripherals
             ChecksumValid = ChecksumMatches(fileContents);
 
             var found = new List<TrackCapture>();
+            //Only a capture taken with both heads has a second side in the odd table entries.
+            //Otherwise the odd entries are half-step positions, and dropping them would drop
+            //the copy-protected data a .dsk has nowhere to put.
+            bool twoSidesCaptured = Heads == 0;
             SidesPresent = 1;
-            for (int entry = 0; entry < TrackTableEntries; entry++)
+            for (int position = 0; position < TrackTableEntries; position++)
             {
-                int offset = ReadUInt32LE(fileContents, TrackTableStart + entry * TrackTableEntryLength);
+                int offset = ReadUInt32LE(fileContents, TrackTableStart + position * TrackTableEntryLength);
                 if (offset == 0)
                     continue;
-                int side = entry % 2;
-                if (side != PrimarySide)
+                int side = position % 2;
+                if (twoSidesCaptured && side != PrimarySide)
                 {
                     SidesPresent = 2;
                     continue;
                 }
-                ParseTrack(fileContents, offset, entry, entry / 2, side, found);
+                ParseTrack(fileContents, offset, position, position / 2, side, found);
             }
             Captures = found;
+            PositionsPresent = found.Count();
         }
 
         private bool ChecksumMatches(byte[] fileContents)
@@ -141,7 +151,7 @@ namespace VzEmulator.Peripherals
             return sum;
         }
 
-        private void ParseTrack(byte[] fileContents, int offset, int entry, int track, int side, List<TrackCapture> found)
+        private void ParseTrack(byte[] fileContents, int offset, int position, int track, int side, List<TrackCapture> found)
         {
             if (offset + TrackHeaderLength > fileContents.Length)
                 return;
@@ -181,7 +191,8 @@ namespace VzEmulator.Peripherals
 
             found.Add(new TrackCapture
             {
-                tableEntry = entry,
+                position = position,
+                halfStep = position % 2,
                 trackNo = track,
                 side = side,
                 indexTimeUnits = indexTime,

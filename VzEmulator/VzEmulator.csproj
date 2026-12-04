@@ -167,6 +167,7 @@
     <Compile Include="Peripherals\FluxDisk.cs" />
     <Compile Include="Peripherals\FluxDrive.cs" />
     <Compile Include="Peripherals\ScpImage.cs" />
+    <Compile Include="Peripherals\DiskConverter.cs" />
     <Compile Include="Peripherals\Drive.cs" />
     <Compile Include="Peripherals\IPeripheral.cs" />
     <Compile Include="Peripherals\MemoryLatch.cs" />
@@ -180,6 +181,12 @@
     </Compile>
     <Compile Include="Debugger\frmMemoryView.Designer.cs">
       <DependentUpon>frmMemoryView.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Debugger\frmDiskLayout.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmDiskLayout.Designer.cs">
+      <DependentUpon>frmDiskLayout.cs</DependentUpon>
     </Compile>
     <Compile Include="Debugger\frmDebug.cs">
       <SubType>Form</SubType>

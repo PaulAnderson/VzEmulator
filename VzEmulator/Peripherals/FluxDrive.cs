@@ -16,8 +16,10 @@ namespace VzEmulator.Peripherals
         byte lastVal;
         int diskCurrentTrack = 5;
         int diskLocationOntrack = 0;
-        int lastStepNo;
-        int lastStepNo2;
+        //The head is held in steps, not tracks: the ROM writes the stepper several times to
+        //move one track, so a step is a fraction of a track and the track is derived from it.
+        int diskPosition = 10;
+        int lastStepIndex = -1;
         int? prevFileIndex = null;
         int diskReadsDebugged = 0;
         bool inDosInitRoutine = false;
@@ -247,34 +249,63 @@ namespace VzEmulator.Peripherals
             return probe;
         }
 
+        //The stepper nibble the ROM writes to port 0x10 walks a Gray-code cycle. The ROM's own
+        //homing walk is recorded in Tech Info\Disk Drive.txt as 71,79,78,7C,74,76,72,73 - low
+        //nibbles 1,9,8,C,4,6,2,3 - so a change to the next state in that cycle is one step of
+        //the head. Recognising the cycle rather than fixed three-value sequences is what lets a
+        //continuous walk be counted, and how many steps make a track is one constant here.
+        private const int StepsPerTrack = 2;
+        private int[] stepCycle = new int[] { 1, 9, 8, 12, 4, 6, 2, 3 };
+
         private void Step(byte stepNo)
         {
-            if ((stepNo == 1 && lastStepNo == 9 && lastStepNo2 == 8)
-                                | (stepNo == 4 && lastStepNo == 6 && lastStepNo2 == 2))
+            var stateIndex = StepCycleIndexOf(stepNo);
+            if (stateIndex < 0)
+                return;
+            if (lastStepIndex >= 0 && stateIndex != lastStepIndex)
             {
-                diskCurrentTrack += 1;
-                if (diskCurrentTrack > (diskContent[activeDrive].Tracks - 1)) diskCurrentTrack = diskContent[activeDrive].Tracks - 1;
-                OnTrackUpdated();
+                var delta = stateIndex - lastStepIndex;
+                //The cycle wraps round, so the short way round it is the direction taken.
+                if (delta > stepCycle.Length / 2) delta -= stepCycle.Length;
+                if (delta < -stepCycle.Length / 2) delta += stepCycle.Length;
+                if (delta != 0)
+                {
+                    diskPosition += delta;
+                    ClampHeadPosition();
+                    OnTrackUpdated();
+                }
             }
-            if ((stepNo == 8 && lastStepNo == 9 && lastStepNo2 == 1) |
-                    (stepNo == 2 && lastStepNo == 6 && lastStepNo2 == 4))
+            lastStepIndex = stateIndex;
+        }
+
+        private int StepCycleIndexOf(byte stepNo)
+        {
+            var state = stepNo & 0x0F;
+            for (int at = 0; at < stepCycle.Length; at++)
             {
-                diskCurrentTrack -= 1;
-                if (diskCurrentTrack < 0) diskCurrentTrack = 0;
-                OnTrackUpdated();
+                if (stepCycle[at] == state)
+                    return at;
             }
-            lastStepNo2 = lastStepNo;
-            lastStepNo = stepNo;
+            return -1;
+        }
+
+        private void ClampHeadPosition()
+        {
+            var lastPosition = (diskContent[activeDrive].Tracks * StepsPerTrack) - 1;
+            if (diskPosition < 0) diskPosition = 0;
+            if (diskPosition > lastPosition) diskPosition = lastPosition;
+            diskCurrentTrack = diskPosition / StepsPerTrack;
         }
 
         public void LoadFluxImage(ScpImage image)
         {
             diskContent[activeDrive] = new FluxDisk(image);
-            diskCurrentTrack = 0;
+            diskPosition = 0;
+            ClampHeadPosition();
             diskLocationOntrack = 0;
             prevFileIndex = null;
             if (DebugEnabled)
-                Console.WriteLine($"Flux image loaded: {image.Captures.Count} tracks, {image.SidesPresent} side(s) present");
+                Console.WriteLine($"Flux image loaded: {image.PositionsPresent} half-step positions, {image.SidesPresent} side(s) present");
         }
 
         public void LoadDiskImage(string fileName)
@@ -285,28 +316,13 @@ namespace VzEmulator.Peripherals
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {
             //A flux medium can only be written back as a sector image if nothing is dropped.
+            //The same analysis the conversion menu item uses, so the two cannot disagree.
             var medium = diskContent[activeDrive];
-            var candidate = new Disk();
-            candidate.SetContents(0, medium.DecodedContents);
-            var sectors = candidate.FindSoftSectors(false).ToList();
+            var report = DiskConverter.Analyse(medium);
+            if (!report.Writable)
+                throw new Exception(report.Summary);
 
-            int tracksWithFlux = 0;
-            for (int t = 0; t < medium.Tracks; t++)
-            {
-                if (medium.HasFlux(t))
-                    tracksWithFlux++;
-            }
-            int completeTracks = 0;
-            foreach (var group in sectors.GroupBy(s => s.trackNo))
-            {
-                if (group.Count() == 16)
-                    completeTracks++;
-            }
-            if (completeTracks < tracksWithFlux)
-            {
-                throw new Exception($"Cannot save this flux image as a disk image: {tracksWithFlux - completeTracks} of {tracksWithFlux} tracks do not decode to complete sectors.");
-            }
-            candidate.ReformatAndSaveDiskImage(fileName);
+            DiskConverter.WriteDiskImage(medium, fileName);
         }
 
         public void AttachDriveWatcher(IDriveWatcher watcher)
