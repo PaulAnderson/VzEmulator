@@ -39,6 +39,7 @@ namespace VzEmulator.Peripherals
         public int ResolutionUnitNs { get; }          // time unit of every flux value
         public int Flags { get; }
         public int PrimarySide { get; }
+        public bool TwoSidesCaptured { get; }         // the odd table entries are a second head
         public int SidesPresent { get; }
         public int PositionsPresent { get; }              // distinct table entries holding flux
         public bool IndexAtCaptureStart { get; }
@@ -107,8 +108,10 @@ namespace VzEmulator.Peripherals
             var found = new List<TrackCapture>();
             //Only a capture taken with both heads has a second side in the odd table entries.
             //Otherwise the odd entries are half-step positions, and dropping them would drop
-            //the copy-protected data a .dsk has nowhere to put.
+            //the copy-protected data a .dsk has nowhere to put. Both heads are kept here; the
+            //medium decides which one it holds.
             bool twoSidesCaptured = Heads == 0;
+            TwoSidesCaptured = twoSidesCaptured;
             SidesPresent = 1;
             for (int position = 0; position < TrackTableEntries; position++)
             {
@@ -117,10 +120,7 @@ namespace VzEmulator.Peripherals
                     continue;
                 int side = position % 2;
                 if (twoSidesCaptured && side != PrimarySide)
-                {
                     SidesPresent = 2;
-                    continue;
-                }
                 ParseTrack(fileContents, offset, position, position / 2, side, found);
             }
             Captures = found;

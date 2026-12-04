@@ -302,26 +302,53 @@ namespace VzEmulator
             }
         }
 
-        //Convert a flux capture to a disk image without running the machine. The summary is
-        //returned so the caller can say what happened; when the conversion cannot be done
-        //without dropping data the bytes that failed are shown marked, next to the layout.
-        internal string ConvertDiskImage(string fluxFileName, string dskFileName)
+        //Convert a flux capture to a disk image, or a disk image to a flux capture, without
+        //running the machine. The summary is returned so the caller can say what happened.
+        //The layout is shown whatever the result, and the bytes that did not decode are shown
+        //marked when a capture cannot be written completely.
+        internal string ConvertDiskImage(string inputFileName, string outputFileName, bool writePartial = false, int side = -1)
         {
-            var image = new ScpImage(File.ReadAllBytes(fluxFileName));
-            var medium = new FluxDisk(image);
+            if (!ScpImage.IsScpFile(inputFileName))
+            {
+                //The bytes of a disk image describe transitions, so this direction always works.
+                DiskConverter.WriteFluxImage(inputFileName, outputFileName);
+                return $"Wrote {Path.GetFileName(outputFileName)} as a SuperCard Pro flux capture.";
+            }
+
+            var image = new ScpImage(File.ReadAllBytes(inputFileName));
+            var medium = new FluxDisk(image, side);
             var report = DiskConverter.Analyse(medium);
+            var layoutView = new frmDiskLayout(report, $"Disk layout of {Path.GetFileName(inputFileName)}");
+            layoutView.Show();
             if (report.Writable)
             {
-                DiskConverter.WriteDiskImage(medium, dskFileName);
+                DiskConverter.WriteDiskImage(medium, outputFileName);
                 return report.Summary;
             }
 
-            var byteView = new frmMemoryView(medium, $"Flux image {Path.GetFileName(fluxFileName)}, data that did not decode is marked");
+            var byteView = new frmMemoryView(medium, $"Flux image {Path.GetFileName(inputFileName)}, data that did not decode is marked");
             byteView.MarkAddresses(report.MarkAddresses);
             byteView.Show();
-            var layoutView = new frmDiskLayout(report, $"Disk layout of {Path.GetFileName(fluxFileName)}");
+            if (!writePartial)
+                return report.Summary;
+            var sectorsWritten = DiskConverter.WriteDiskImage(medium, outputFileName);
+            return DiskConverter.PartialSummary(report, sectorsWritten);
+        }
+
+        //How many surfaces a file holds, so the caller can ask which one to keep.
+        internal int DiskSidesPresent(string fileName)
+        {
+            if (!ScpImage.IsScpFile(fileName))
+                return 1;
+            return new ScpImage(File.ReadAllBytes(fileName)).SidesPresent;
+        }
+
+        //The layout of the disk in a drive, whether it is a disk image or a flux capture.
+        internal void ShowDiskLayout(byte driveNo)
+        {
+            var medium = driveNo == 1 ? _machine.Drive.Disk0 : _machine.Drive.Disk1;
+            var layoutView = new frmDiskLayout(DiskConverter.Layout(medium), $"Disk layout, drive #{driveNo}");
             layoutView.Show();
-            return report.Summary;
         }
 
         internal void ToggleUseFixedScaling()

@@ -24,6 +24,7 @@ namespace VzEmulator.Peripherals
         public const int MaxWrappedPasses = 4;
 
         public int SidesPresent { get; }
+        public bool TwoSidesCaptured { get; }         // the odd table entries are a second head
         public int RevolutionsPerTrack { get; }
         public bool IndexAtCaptureStart { get; }
         public string SourceFormat { get; }
@@ -44,19 +45,31 @@ namespace VzEmulator.Peripherals
             positionFlux = BuildEmptyPositions();
         }
 
-        public FluxDisk(ScpImage image)
+        //A capture taken with both heads holds a second surface in the table. A .dsk and the
+        //drive have one surface, so the medium holds the side it was asked for, which is the
+        //primary side when none was asked for.
+        public FluxDisk(ScpImage image, int side = -1)
         {
             positionFlux = BuildEmptyPositions();
             SidesPresent = image.SidesPresent;
+            TwoSidesCaptured = image.TwoSidesCaptured;
             RevolutionsPerTrack = image.RevolutionsPerTrack;
             IndexAtCaptureStart = image.IndexAtCaptureStart;
             SourceFormat = "SuperCard Pro flux capture";
+            var chosenSide = side < 0 ? image.PrimarySide : side;
             foreach (var capture in image.Captures)
             {
-                if (capture.position < 0 | capture.position >= Positions)
+                if (TwoSidesCaptured && capture.side != chosenSide)
                     continue;
-                positionFlux[capture.position].fluxValues = capture.fluxValues;
-                positionFlux[capture.position].revolutionUnits = ResolveRevolutionUnits(capture.indexTimeUnits, capture.fluxValues);
+                //The chosen surface of a two-sided capture is recorded at the position of its
+                //other half, which is where the table puts it; the .dsk view and the drive
+                //address it by track. A single-sided capture keeps its own positions, because
+                //data between tracks is real data on a real disk.
+                var position = TwoSidesCaptured ? capture.trackNo * 2 : capture.position;
+                if (position < 0 | position >= Positions)
+                    continue;
+                positionFlux[position].fluxValues = capture.fluxValues;
+                positionFlux[position].revolutionUnits = ResolveRevolutionUnits(capture.indexTimeUnits, capture.fluxValues);
                 PositionsCaptured++;
             }
         }

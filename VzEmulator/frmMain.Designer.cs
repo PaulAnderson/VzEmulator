@@ -35,6 +35,7 @@
             this.saveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.reformatDiskSectorsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openvzFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveBasicProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -69,6 +70,9 @@
             this.editDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.diskLayoutToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.diskLayoutInDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.diskLayoutInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.developmentToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showFontToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.traceToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -137,6 +141,7 @@
             this.saveDiskImageToolStripMenuItem,
             this.reformatDiskSectorsToolStripMenuItem,
             this.convertDiskImageToolStripMenuItem,
+            this.convertDiskImagePartialToolStripMenuItem,
             this.openvzFileToolStripMenuItem,
             this.saveBasicProgramToolStripMenuItem,
             this.saveMachinecodeProgramToolStripMenuItem,
@@ -180,11 +185,21 @@
             //
             // convertDiskImageToolStripMenuItem
             //
+            this.convertDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
             this.convertDiskImageToolStripMenuItem.Name = "convertDiskImageToolStripMenuItem";
             this.convertDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
             this.convertDiskImageToolStripMenuItem.Text = "Convert disk image";
-            this.convertDiskImageToolStripMenuItem.ToolTipText = "Read a SuperCard Pro .scp flux capture and write the same disk as a .dsk disk image file. Tracks that do not decode to complete sectors, and data between tracks, are reported instead of dropped.";
+            this.convertDiskImageToolStripMenuItem.ToolTipText = "Convert a SuperCard Pro .scp flux capture to a .dsk disk image, or a .dsk image to a .scp flux capture. A capture that is not a complete disk is refused, and what is wrong is listed.";
             this.convertDiskImageToolStripMenuItem.Click += new System.EventHandler(this.convertDiskImageToolStripMenuItem_Click);
+            //
+            // convertDiskImagePartialToolStripMenuItem
+            //
+            this.convertDiskImagePartialToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.convertDiskImagePartialToolStripMenuItem.Name = "convertDiskImagePartialToolStripMenuItem";
+            this.convertDiskImagePartialToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.convertDiskImagePartialToolStripMenuItem.Text = "Convert disk image, write what was found";
+            this.convertDiskImagePartialToolStripMenuItem.ToolTipText = "Same conversion, for a capture that is not a complete disk: the sectors that were found are written and what was dropped is listed.";
+            this.convertDiskImagePartialToolStripMenuItem.Click += new System.EventHandler(this.convertDiskImagePartialToolStripMenuItem_Click);
             //
             // openvzFileToolStripMenuItem
             // 
@@ -438,7 +453,8 @@
             this.debugToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.showRegistersToolStripMenuItem,
             this.showMemoryToolStripMenuItem,
-            this.editDiskToolStripMenuItem});
+            this.editDiskToolStripMenuItem,
+            this.diskLayoutToolStripMenuItem});
             this.debugToolStripMenuItem.Name = "debugToolStripMenuItem";
             this.debugToolStripMenuItem.Size = new System.Drawing.Size(82, 30);
             this.debugToolStripMenuItem.Text = "Debug";
@@ -480,7 +496,33 @@
             this.inDrive2ToolStripMenuItem.Size = new System.Drawing.Size(189, 34);
             this.inDrive2ToolStripMenuItem.Text = "in Drive 2";
             this.inDrive2ToolStripMenuItem.Click += new System.EventHandler(this.inDrive2ToolStripMenuItem_Click);
-            // 
+            //
+            // diskLayoutToolStripMenuItem
+            //
+            this.diskLayoutToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.diskLayoutToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
+            this.diskLayoutInDrive1ToolStripMenuItem,
+            this.diskLayoutInDrive2ToolStripMenuItem});
+            this.diskLayoutToolStripMenuItem.Name = "diskLayoutToolStripMenuItem";
+            this.diskLayoutToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
+            this.diskLayoutToolStripMenuItem.Text = "Disk layout";
+            this.diskLayoutToolStripMenuItem.ToolTipText = "List which sectors the disk in the drive holds, on which tracks, and which are missing, duplicated, or on the wrong track.";
+            this.diskLayoutToolStripMenuItem.Click += new System.EventHandler(this.diskLayoutToolStripMenuItem_Click);
+            //
+            // diskLayoutInDrive1ToolStripMenuItem
+            //
+            this.diskLayoutInDrive1ToolStripMenuItem.Name = "diskLayoutInDrive1ToolStripMenuItem";
+            this.diskLayoutInDrive1ToolStripMenuItem.Size = new System.Drawing.Size(189, 34);
+            this.diskLayoutInDrive1ToolStripMenuItem.Text = "in Drive 1";
+            this.diskLayoutInDrive1ToolStripMenuItem.Click += new System.EventHandler(this.diskLayoutInDrive1ToolStripMenuItem_Click);
+            //
+            // diskLayoutInDrive2ToolStripMenuItem
+            //
+            this.diskLayoutInDrive2ToolStripMenuItem.Name = "diskLayoutInDrive2ToolStripMenuItem";
+            this.diskLayoutInDrive2ToolStripMenuItem.Size = new System.Drawing.Size(189, 34);
+            this.diskLayoutInDrive2ToolStripMenuItem.Text = "in Drive 2";
+            this.diskLayoutInDrive2ToolStripMenuItem.Click += new System.EventHandler(this.diskLayoutInDrive2ToolStripMenuItem_Click);
+            //
             // developmentToolStripMenuItem
             // 
             this.developmentToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -877,6 +919,7 @@
         private System.Windows.Forms.ToolStripMenuItem Clock6ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem convertDiskImagePartialToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;
@@ -902,6 +945,9 @@
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator2;
         private System.Windows.Forms.ToolStripMenuItem inDrive1ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem inDrive2ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem diskLayoutToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem diskLayoutInDrive1ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem diskLayoutInDrive2ToolStripMenuItem;
     }
 }
 

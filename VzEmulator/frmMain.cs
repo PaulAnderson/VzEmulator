@@ -231,20 +231,46 @@ namespace VzEmulator
 
         private void convertDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            //Read a flux capture and write the same disk as a disk image, in one step.
-            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "scp", Filter = "SuperCard Pro flux files (*.scp)|*.scp" };
+            ConvertDiskImage(writePartial: false);
+        }
+
+        private void convertDiskImagePartialToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The same conversion, for a capture that is not a complete disk: the sectors that
+            //were found are written and what was dropped is listed.
+            ConvertDiskImage(writePartial: true);
+        }
+
+        private void ConvertDiskImage(bool writePartial)
+        {
+            //A flux capture and a disk image describe the same disk, so either can be written
+            //from the other; the direction is read from the file chosen.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
             if (openDlg.ShowDialog() != DialogResult.OK)
             {
                 return;
             }
-            var saveDlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk image files (*.dsk)|*.dsk" };
+            var saveDlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
             if (saveDlg.ShowDialog() != DialogResult.OK)
             {
                 return;
             }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                //A capture taken with both heads holds two surfaces, and a disk image has one.
+                //A two-sided capture holds two surfaces; a disk image holds one.
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
             try
             {
-                toolStripStatusLabel1.Text = Presenter.ConvertDiskImage(openDlg.FileName, saveDlg.FileName);
+                toolStripStatusLabel1.Text = Presenter.ConvertDiskImage(openDlg.FileName, saveDlg.FileName, writePartial, side);
             }
             catch (Exception ex)
             {
@@ -334,6 +360,21 @@ namespace VzEmulator
         private void editDiskToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.EditDisk(1);
+        }
+
+        private void diskLayoutToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(1);
+        }
+
+        private void diskLayoutInDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(1);
+        }
+
+        private void diskLayoutInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(2);
         }
         private void inDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
         {
