@@ -76,6 +76,8 @@
             this.developmentToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showFontToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.traceToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showExecutionProfileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.resetExecutionProfileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.diskStatusToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.numberConversionToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.basicProgramListingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -528,6 +530,8 @@
             this.developmentToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.showFontToolStripMenuItem,
             this.traceToolStripMenuItem,
+            this.showExecutionProfileToolStripMenuItem,
+            this.resetExecutionProfileToolStripMenuItem,
             this.diskStatusToolStripMenuItem,
             this.numberConversionToolStripMenuItem,
             this.basicProgramListingToolStripMenuItem,
@@ -556,7 +560,23 @@
             this.traceToolStripMenuItem.Size = new System.Drawing.Size(283, 34);
             this.traceToolStripMenuItem.Text = "Trace";
             this.traceToolStripMenuItem.Click += new System.EventHandler(this.traceToolStripMenuItem_Click);
-            // 
+            //
+            // showExecutionProfileToolStripMenuItem
+            //
+            this.showExecutionProfileToolStripMenuItem.Name = "showExecutionProfileToolStripMenuItem";
+            this.showExecutionProfileToolStripMenuItem.Size = new System.Drawing.Size(283, 34);
+            this.showExecutionProfileToolStripMenuItem.Text = "Show Execution Profile";
+            this.showExecutionProfileToolStripMenuItem.ToolTipText = "List which addresses the machine has run most since the profile was last reset, as runs of addresses next to each other and as single addresses. A machine-code routine shows up as one run, and its total is where the time is going.";
+            this.showExecutionProfileToolStripMenuItem.Click += new System.EventHandler(this.showExecutionProfileToolStripMenuItem_Click);
+            //
+            // resetExecutionProfileToolStripMenuItem
+            //
+            this.resetExecutionProfileToolStripMenuItem.Name = "resetExecutionProfileToolStripMenuItem";
+            this.resetExecutionProfileToolStripMenuItem.Size = new System.Drawing.Size(283, 34);
+            this.resetExecutionProfileToolStripMenuItem.Text = "Reset Execution Profile";
+            this.resetExecutionProfileToolStripMenuItem.ToolTipText = "Clear the execution counts, so the next profile covers only the routine that runs after this.";
+            this.resetExecutionProfileToolStripMenuItem.Click += new System.EventHandler(this.resetExecutionProfileToolStripMenuItem_Click);
+            //
             // diskStatusToolStripMenuItem
             // 
             this.diskStatusToolStripMenuItem.Name = "diskStatusToolStripMenuItem";
@@ -895,6 +915,8 @@
         private System.Windows.Forms.ToolStripMenuItem showMemoryToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showFontToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem resetExecutionProfileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem soundEnabledToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem diskStatusToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem numberConversionToolStripMenuItem;

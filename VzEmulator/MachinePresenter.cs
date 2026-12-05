@@ -351,6 +351,20 @@ namespace VzEmulator
             layoutView.Show();
         }
 
+        //The execution histogram: which addresses the machine ran most. The counts are kept
+        //while the machine runs, so this only reads them and asking for a profile does not
+        //change what the machine runs. Reset clears them, so one routine can be measured alone.
+        internal void ShowExecutionProfile(int limit = 40)
+        {
+            var profileView = new frmExecutionProfile(_machine.ExecutionProfile, _machine.Memory, limit);
+            profileView.Show();
+        }
+
+        internal void ResetExecutionProfile()
+        {
+            _machine.ExecutionProfile.Reset();
+        }
+
         internal void ToggleUseFixedScaling()
         {
             if (graphicsPainter != null)

@@ -23,6 +23,7 @@ namespace VzEmulator
         private bool cpuIsSetup = false;
         private bool resetting;
         private InstructionTracer tracer;
+        private ExecutionProfiler executionProfile = new ExecutionProfiler();
         private readonly PeripheralRouter router = new PeripheralRouter();
         private IDrive drive = new Drive();
         private IDriveWatcher attachedDriveWatcher;
@@ -61,6 +62,7 @@ namespace VzEmulator
         public double ClockCycleCount { get; set; }
         
         public IDrive Drive => drive;
+        public ExecutionProfiler ExecutionProfile => executionProfile;
         public bool TraceEnabled { get; set; }
         public bool ClockSynced
         {
@@ -260,6 +262,12 @@ namespace VzEmulator
             
             InstructionCount += 1;
             ClockCycleCount += args.TStates;
+
+            //The histogram is one array write per instruction, so it is always collected: it
+            //costs nothing next to the clock sync and event handling above, and the view of it
+            //is only built when one is asked for. Reset clears it, so a routine can be measured
+            //on its own.
+            executionProfile.CountExecutedInstruction(args.Address);
 
             //todo a list of clock cycle watchers
             //Clock sync for devices that care about the current clock cycle but are not used to control the cpu speed

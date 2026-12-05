@@ -349,6 +349,16 @@ namespace VzEmulator
             Presenter.EnableTrace(_isTrace);
         }
 
+        private void showExecutionProfileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowExecutionProfile();
+        }
+
+        private void resetExecutionProfileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ResetExecutionProfile();
+        }
+
         private void showRegistersToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.DebugRegisters();
