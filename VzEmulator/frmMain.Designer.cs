@@ -78,6 +78,8 @@
             this.traceToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showExecutionProfileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.resetExecutionProfileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showMachineCodeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showHottestMachineCodeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.diskStatusToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.numberConversionToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.basicProgramListingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -532,6 +534,8 @@
             this.traceToolStripMenuItem,
             this.showExecutionProfileToolStripMenuItem,
             this.resetExecutionProfileToolStripMenuItem,
+            this.showMachineCodeToolStripMenuItem,
+            this.showHottestMachineCodeToolStripMenuItem,
             this.diskStatusToolStripMenuItem,
             this.numberConversionToolStripMenuItem,
             this.basicProgramListingToolStripMenuItem,
@@ -576,6 +580,22 @@
             this.resetExecutionProfileToolStripMenuItem.Text = "Reset Execution Profile";
             this.resetExecutionProfileToolStripMenuItem.ToolTipText = "Clear the execution counts, so the next profile covers only the routine that runs after this.";
             this.resetExecutionProfileToolStripMenuItem.Click += new System.EventHandler(this.resetExecutionProfileToolStripMenuItem_Click);
+            //
+            // showMachineCodeToolStripMenuItem
+            //
+            this.showMachineCodeToolStripMenuItem.Name = "showMachineCodeToolStripMenuItem";
+            this.showMachineCodeToolStripMenuItem.Size = new System.Drawing.Size(283, 34);
+            this.showMachineCodeToolStripMenuItem.Text = "Show Machine Code";
+            this.showMachineCodeToolStripMenuItem.ToolTipText = "Read the memory between the MC start and MC end fields as Z80 instructions, one instruction per line, with the bytes that made each one. Jump and call targets are given a generated name that can be renamed, and renaming it changes every line that names it.";
+            this.showMachineCodeToolStripMenuItem.Click += new System.EventHandler(this.showMachineCodeToolStripMenuItem_Click);
+            //
+            // showHottestMachineCodeToolStripMenuItem
+            //
+            this.showHottestMachineCodeToolStripMenuItem.Name = "showHottestMachineCodeToolStripMenuItem";
+            this.showHottestMachineCodeToolStripMenuItem.Size = new System.Drawing.Size(283, 34);
+            this.showHottestMachineCodeToolStripMenuItem.Text = "Show Hottest Machine Code";
+            this.showHottestMachineCodeToolStripMenuItem.ToolTipText = "The same listing, for the run of addresses the execution profile says was executed most, with the instructions the profile counted marked. Run the machine and ask for a profile first.";
+            this.showHottestMachineCodeToolStripMenuItem.Click += new System.EventHandler(this.showHottestMachineCodeToolStripMenuItem_Click);
             //
             // diskStatusToolStripMenuItem
             // 
@@ -917,6 +937,8 @@
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem resetExecutionProfileToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showMachineCodeToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showHottestMachineCodeToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem soundEnabledToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem diskStatusToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem numberConversionToolStripMenuItem;

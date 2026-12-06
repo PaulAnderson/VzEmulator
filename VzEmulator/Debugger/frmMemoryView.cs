@@ -1,8 +1,11 @@
-﻿using Konamiman.Z80dotNet;
+using Konamiman.Z80dotNet;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
+using VzEmulator.Debug;
 using VzEmulator.Screen;
 
 namespace VzEmulator
@@ -12,9 +15,19 @@ namespace VzEmulator
         const int RowLength = 8;
         const int Lines = 16;
 
-        Byte[] Memory = new byte[2000];
+        //Where the hex bytes of a row start and where the glyph column does. The byte mode's
+        //layout, kept exactly as it was; the code mode does not use either.
+        const int HexColumn = 6;
+        const int CharColumn = 32;
+
+        //The code mode's layout: address, the bytes that made it, then the instruction. Four bytes
+        //is the longest instruction there is and "DD CB 06 03" is eleven characters, so sixteen is
+        //where the text has to start for no row to run into the next.
+        const int BytesColumn = 5;
+        const int TextColumn = 17;
+
+        CharacterScreen _screen;
         HashSet<int> SearchResults = new HashSet<int>();
-        HashSet<int> SearchResultsForRender = new HashSet<int>();
 
         IMemoryAccessor EditingMemory;
 
@@ -29,14 +42,45 @@ namespace VzEmulator
         byte cursorNibbleValue = 0;
         bool cursorBlink;
 
-        bool wrapAround=true;
+        bool wrapAround = true;
         int maxAddress = 0x10000;
+
+        //Code mode shows instructions instead of bytes, from the start address to this one
+        //inclusive. It has no cursor: the rows are instructions and not addresses, so an arrow key
+        //has nothing to move along.
+        bool _codeMode;
+        ushort _codeEnd;
+        Z80Disassembler _disassembler;
+        AddressLabels _labels;
+
+        //What is on screen right now, so a click can be answered. The listing is redrawn every
+        //ten milliseconds and a click has to be resolved against the rows that were drawn, not
+        //against a scan of memory: the row under the cursor is the one the user is pointing at.
+        FormsGraphicsPainter _painter;
+        ushort[] _rowAddresses;
+        int[] _labelColumns;
+        int _rowCount;
 
         private TextboxValidation validation = new TextboxValidation();
         private bool IsFormClosing;
-        private const int  screenXwidth = 48;
 
         public frmMemoryView(IMemoryAccessor memory, string Title = null)
+            : this(memory, 0, 0, Title, false)
+        {
+        }
+
+        //A listing of instructions rather than a dump of bytes, from Start to End inclusive.
+        //
+        //The range comes from the caller rather than from the form, because the caller is the one
+        //that knows what was asked for: the MC start and end fields, or the hottest run in a
+        //profile. The start textbox still works and retargets the listing, so typing an address
+        //reads that address without reopening the window.
+        public frmMemoryView(IMemoryAccessor memory, ushort start, ushort end, string Title)
+            : this(memory, start, end, Title, true)
+        {
+        }
+
+        private frmMemoryView(IMemoryAccessor memory, ushort start, ushort end, string Title, bool codeMode)
         {
             InitializeComponent();
 
@@ -45,22 +89,50 @@ namespace VzEmulator
                 this.Text = Title;
             }
 
+            _codeMode = codeMode;
+            _codeEnd = end;
+
+            //The code view asks for more columns than the machine has, because a whole disassembly
+            //line does not fit in thirty-two. Nothing else changes: the painter is given the
+            //geometry the screen was built with and renders it.
+            var columns = codeMode ? ScreenConstants.CodeViewColumns : ScreenConstants.MemoryViewColumns;
+            var rows = codeMode ? ScreenConstants.CodeViewRows : ScreenConstants.MemoryViewRows;
+            _screen = new CharacterScreen(columns, rows);
+
             pictureBox1.MouseWheel += new MouseEventHandler(pictureBox1_MouseWheel);
 
-            var graphicsPainter = new FormsGraphicsPainter(pictureBox1, Memory, 5, screenXwidth, 16)
-            {
-                UseFixedScale = true,
-            };
-            graphicsPainter.Annotator = new SearchResultsAnnotator() { SearchResults = SearchResultsForRender };
+            _painter = new FormsGraphicsPainter(pictureBox1, _screen.Cells, 5, _screen.Columns, _screen.Rows);
+            _painter.UseFixedScale = true;
+            //The screen's own marks are what the annotator highlights, so there is one set of
+            //offsets rather than a second one the refresh has to keep in step with.
+            _painter.Annotator = new SearchResultsAnnotator() { SearchResults = _screen.Marks };
+
+            pictureBox1.MouseDown += new MouseEventHandler(pictureBox1_MouseDown);
 
             this.EditingMemory = memory;
-            if (memory.Size>maxAddress)
+            if (memory.Size > maxAddress)
             {
                 //disk edit
                 maxAddress = memory.Size;
                 wrapAround = false;
                 txtStartAddress.Text = "0x0000";
-            }    
+            }
+
+            if (codeMode)
+            {
+                _disassembler = new Z80Disassembler(memory);
+                _labels = new AddressLabels();
+                _disassembler.UseLabels(_labels);
+                _rowAddresses = new ushort[_screen.Rows];
+                _labelColumns = new int[_screen.Rows];
+                startAddr = start;
+                txtStartAddress.Text = String.Format("0X{0:X4}", startAddr);
+
+                txtLabelAddress.Visible = true;
+                txtLabelName.Visible = true;
+                btnRename.Visible = true;
+                label2.Visible = true;
+            }
 
             ReadAddrFromTextBox();
 
@@ -72,7 +144,7 @@ namespace VzEmulator
             CursorTimer.Interval = 500; //ms
             CursorTimer.Tick += (v, a) => cursorBlink = !cursorBlink;
             CursorTimer.Start();
- 
+
 
             ClearScreen();
         }
@@ -101,35 +173,39 @@ namespace VzEmulator
                 if (mouseWheelDelta < 0) delta = 0 - delta;
                 startAddr = (ushort)(startAddr - delta);
             }
+
+            //A listing has an end, and scrolling past it would show nothing at all.
+            if (_codeMode && startAddr > _codeEnd)
+                startAddr = _codeEnd;
+
             txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
         }
         private void ClearScreen()
         {
-            for (var i=0;i<Memory.Length;i++)
-            {
-                Memory[i] = (byte)' ';
-                Memory[i] += ColourOffset(); 
-            }
-        }
-        private byte ColourOffset()
-        {
-            return useLightColour ? VzConstants.LightColorCharOffset : (byte)0;
+            _screen.Clear(useLightColour);
         }
         private void RefreshScreen()
         {
+            if (_codeMode)
+                RefreshCodeScreen();
+            else
+                RefreshByteScreen();
+        }
+
+        private void RefreshByteScreen()
+        {
             var blockAddr = startAddr;
 
-            SearchResultsForRender.Clear();
+            _screen.ClearMarks();
 
             for (var line = 0; line < Lines; line++ )
             {
-                var startLineAddr = line * screenXwidth;
                 var blockAddrChars = 4;
                 if (blockAddr > 0xFFFF) blockAddrChars = 5;
                 var blockAddrStr = string.Format($"{{0:X{blockAddrChars}}}", blockAddr);
 
-                WriteString(Memory, startLineAddr, "     ", true);
-                WriteString(Memory, startLineAddr, blockAddrStr,true);
+                _screen.WriteString(line, 0, "     ", true);
+                _screen.WriteString(line, 0, blockAddrStr,true);
 
                 for (var i = 0; i < RowLength; i++ )
                 {
@@ -137,87 +213,151 @@ namespace VzEmulator
                     var value = EditingMemory[blockAddr + i];
                     var valueStr = string.Format("{0:X2}", value);
                     var colour = !(isCursorLocation & cursorBlink & (this.ActiveControl==null));
-                    var hexValuesStartX = 6;
-                    var charValuesStartX = 32;
-                    var hexCharLocationStart = startLineAddr + hexValuesStartX + i * 3;
-                    var CharacterLocation = startLineAddr + charValuesStartX + i;
 
-                    WriteString(Memory, hexCharLocationStart, valueStr, colour); //Write hex value and space
-                    Memory[CharacterLocation] = ConvertChar(value,colour); //Write char value
+                    _screen.WriteString(line, HexColumn + i * 3, valueStr, colour); //Write hex value
+                    _screen.WriteCell(line, CharColumn + i, CharacterScreen.Encode(value, colour)); //Write char value
 
-                    //Use annotator to highlight search results. This block converts the memory address to screen location.
+                    //Use the annotator to highlight search results. This converts the memory address
+                    //to a screen location: both hex digits of the byte, and the glyph it draws.
                     if (SearchResults.Contains(blockAddr + i))
                     {
-                        SearchResultsForRender.Add(hexCharLocationStart);
-                        SearchResultsForRender.Add(hexCharLocationStart+1);
-                        SearchResultsForRender.Add(CharacterLocation);
+                        _screen.Mark(line, HexColumn + i * 3, 2);
+                        _screen.MarkCell(line, CharColumn + i);
                     }
 
                     if (isCursorLocation && cursorNibbleLocation > 0)
                     {
                         //Show edit to high nibble
-                        WriteString(Memory, startLineAddr + hexValuesStartX + i * 3, string.Format("{0:X1}",cursorNibbleValue>>4), true);
+                        _screen.WriteString(line, HexColumn + i * 3, string.Format("{0:X1}", cursorNibbleValue>>4), true);
                     }
 
-                    Memory[startLineAddr + hexValuesStartX + i * 3 + 2] = 0x60;
-                    if (value == 20) Memory[startLineAddr + hexValuesStartX + i * 3 + 2] = ((byte)'*')+0x40;
+                    _screen.WriteCell(line, HexColumn + i * 3 + 2, 0x60);
+                    if (value == 20) _screen.WriteCell(line, HexColumn + i * 3 + 2, ((byte)'*') + 0x40);
                 }
                 blockAddr += (ushort)RowLength;
             }
         }
 
-        private void WriteString(Byte[] Dest,int Start,string StringToWrite,bool colour)
+        //Instructions rather than bytes. One row is one instruction, so the rows advance by the
+        //length of each instruction and never overlap, and a listing that ran out of room says so
+        //rather than looking as though the program ended.
+        private void RefreshCodeScreen()
         {
-            for (var i =0; i < StringToWrite.Length; i++)
-            {
-                char c = Convert.ToChar(StringToWrite.Substring(i, 1));
-                Dest[Start + i] = (byte)ConvertChar(c,colour);
-            }
-        }
-        private char ConvertChar(char value, bool colour)
-        {
-            if (colour)
-            {
-                if (value < 0x40) value += (char)0x40;
-            } else
-            {
-                if (value > 0x40) value -= (char)0x40;
-            }
-            return value;
-        }
-        private byte ConvertChar(byte value, bool colour)
-        {
-            if (colour)
-            {
-                if (value < 0x40) value += 0x40;
-            }
-            else
-            {
-                if (value > 0x40) value -= 0x40;
-            }
-            return value;
-        }
-        private void txtStartAddress_Validating(object sender, CancelEventArgs e)
-        {
-            if (IsFormClosing) return;
+            _screen.Clear(useLightColour);
+            _screen.ClearMarks();
 
-            validation.ValueTextBox_Validate(sender, e);
+            _rowCount = 0;
+            for (var i = 0; i < _screen.Rows; i++)
+                _labelColumns[i] = -1;
+
+            if (_codeEnd < startAddr)
+            {
+                _screen.WriteString(0, 0, "End is below the start address", false);
+                _screen.WriteString(1, 0, "Set MC Start and MC End first", false);
+                return;
+            }
+
+            var rows = _disassembler.Disassemble((ushort)startAddr, _codeEnd, _screen.Rows);
+
+            //A row that did not fit gives its place to the notice, so the listing never claims to
+            //be complete when it is not.
+            var noticeRow = -1;
+            if (_disassembler.StoppedEarly && rows.Count >= _screen.Rows)
+            {
+                rows.RemoveAt(rows.Count - 1);
+                noticeRow = _screen.Rows - 1;
+            }
+
+            for (var row = 0; row < rows.Count; row++)
+            {
+                var line = rows[row];
+                _rowAddresses[row] = line.Address;
+
+                //Names are handed out as the listing is drawn, so the first row to reach a target
+                //names it and every later row that reaches the same target reads the same way.
+                _disassembler.NameTarget(line);
+
+                //Data is dim, so a byte the table has no answer for does not read as an instruction.
+                var colour = !line.IsData;
+
+                _screen.WriteString(row, 0, String.Format("{0:X4} ", line.Address), true);
+                _screen.WriteString(row, BytesColumn, line.Bytes, colour);
+                _screen.WriteString(row, TextColumn, _disassembler.Text(line), colour);
+
+                var marked = SearchResults.Contains(line.Address) || line.IsData;
+                if (marked)
+                    _screen.Mark(row, 0, TextColumn + _disassembler.Text(line).Length);
+
+                //The row a name is attached to, named at the right-hand end so the column lines up
+                //down the listing. Where the name starts is remembered, because clicking it is how
+                //a reference is asked for.
+                var name = _labels.NameAt(line.Address);
+                if (name != null && name != "")
+                {
+                    var at = _screen.Columns - name.Length;
+                    if (at > TextColumn)
+                    {
+                        _screen.WriteString(row, at, name, false);
+                        _screen.Mark(row, at, name.Length);
+                        _labelColumns[row] = at;
+                    }
+                }
+            }
+
+            _rowCount = rows.Count;
+
+            if (noticeRow >= 0)
+            {
+                _screen.WriteString(noticeRow, 0,
+                    "more from " + String.Format("0X{0:X4}", _disassembler.TruncatedAt), false);
+            }
         }
 
-        private void txtStartAddress_Leave(object sender, EventArgs e)
+        //A listing moves by screens of bytes rather than by a cursor, because there is no cursor to
+        //move: the rows are instructions and not addresses.
+        private void ScrollCode(Keys keyData)
         {
-            ReadAddrFromTextBox();
+            switch (keyData)
+            {
+                case Keys.Home:
+                    startAddr = 0;
+                    break;
+                case Keys.PageUp:
+                    startAddr -= RowLength * Lines;
+                    break;
+                case Keys.PageDown:
+                    startAddr += RowLength * Lines;
+                    break;
+                case Keys.End:
+                    startAddr = _codeEnd;
+                    break;
+                default:
+                    return;
+            }
+
+            if (startAddr < 0) startAddr = 0;
+            if (startAddr > _codeEnd) startAddr = _codeEnd;
+            txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
         }
-        private void ReadAddrFromTextBox()
+
+        private void btnRename_Click(object sender, EventArgs e)
         {
+            if (!_codeMode)
+                return;
+
+            ushort address;
             try
             {
-                startAddr = MemUtils.StringToUShort(txtStartAddress.Text);
+                address = MemUtils.StringToUShort(txtLabelAddress.Text);
             }
-            catch (Exception )
+            catch (Exception)
             {
-                //do nothing
+                return;
             }
+
+            //Everything is resolved when the text is formed rather than baked into the decode, so
+            //this is the whole of the work: the next render names the target everywhere.
+            _labels.SetName(address, txtLabelName.Text);
         }
 
         private void btnSearch_Click(object sender, EventArgs e)
@@ -242,6 +382,29 @@ namespace VzEmulator
             SearchResults.Clear();
         }
 
+        private void txtStartAddress_Validating(object sender, CancelEventArgs e)
+        {
+            if (IsFormClosing) return;
+
+            validation.ValueTextBox_Validate(sender, e);
+        }
+
+        private void txtStartAddress_Leave(object sender, EventArgs e)
+        {
+            ReadAddrFromTextBox();
+        }
+        private void ReadAddrFromTextBox()
+        {
+            try
+            {
+                startAddr = MemUtils.StringToUShort(txtStartAddress.Text);
+            }
+            catch (Exception )
+            {
+                //do nothing
+            }
+        }
+
         private void frmMemoryView_KeyDown(object sender, KeyEventArgs e)
         {
             if (this.ActiveControl != null)
@@ -250,116 +413,123 @@ namespace VzEmulator
                 if (e.KeyData == Keys.Tab)
                     this.ActiveControl = null; //set focus to main editor
 
-            } else { 
-                //Main editor
+                return;
+            }
 
-                bool cursorMoved = false;
-                switch (e.KeyData)
-                {
-                    case Keys.Home:
-                        startAddr = 0;
-                        cursorMoved = true;
-                        break;
-                    case Keys.PageUp:
-                        startAddr -= RowLength*Lines;
-                        cursorMoved = true;
-                        break;
-                    case Keys.PageDown:
-                        startAddr += RowLength * Lines;
-                        cursorMoved = true;
-                        break;
-                    case Keys.Up:
-                        cursorLocation -= RowLength;
-                        cursorMoved = true;
-                        break;
-                    case Keys.Down:
-                        cursorLocation += RowLength;
-                         cursorMoved = true;
-                        break;
-                    case Keys.Left:
-                        cursorMoved = true;
-                        if (cursorNibbleLocation==0)
-                            cursorLocation--;
-                        break;
-                    case Keys.Right:
-                        cursorLocation++;
-                        cursorMoved = true;
-                        break;
-                    case Keys.End:
-                        startAddr = (EditingMemory.Size - (RowLength * Lines));
-                        cursorMoved = true;
-                        break;
-                    default:
-                        try
+            if (_codeMode)
+            {
+                ScrollCode(e.KeyData);
+                return;
+            }
+
+            //Main editor
+
+            bool cursorMoved = false;
+            switch (e.KeyData)
+            {
+                case Keys.Home:
+                    startAddr = 0;
+                    cursorMoved = true;
+                    break;
+                case Keys.PageUp:
+                    startAddr -= RowLength*Lines;
+                    cursorMoved = true;
+                    break;
+                case Keys.PageDown:
+                    startAddr += RowLength * Lines;
+                    cursorMoved = true;
+                    break;
+                case Keys.Up:
+                    cursorLocation -= RowLength;
+                    cursorMoved = true;
+                    break;
+                case Keys.Down:
+                    cursorLocation += RowLength;
+                     cursorMoved = true;
+                    break;
+                case Keys.Left:
+                    cursorMoved = true;
+                    if (cursorNibbleLocation==0)
+                        cursorLocation--;
+                    break;
+                case Keys.Right:
+                    cursorLocation++;
+                    cursorMoved = true;
+                    break;
+                case Keys.End:
+                    startAddr = (EditingMemory.Size - (RowLength * Lines));
+                    cursorMoved = true;
+                    break;
+                default:
+                    try
+                    {
+                        var key = ((char)e.KeyCode).ToString();
+                        var value = Byte.Parse(key, System.Globalization.NumberStyles.HexNumber);
+                        if (cursorNibbleLocation == 0)
                         {
-                            var key = ((char)e.KeyCode).ToString();
-                            var value = Byte.Parse(key, System.Globalization.NumberStyles.HexNumber);
-                            if (cursorNibbleLocation == 0)
-                            {
-                                cursorNibbleValue = (byte)((value & 0x0F) << 4);
-                                cursorNibbleLocation = 1;
-                            } else
-                            {
-                                var addr = startAddr + cursorLocation;
-                                if (wrapAround && addr >= maxAddress) addr -= maxAddress;
-                                Console.WriteLine($"Writing {value:X2} to {(addr):X4}");
-                                EditingMemory[addr] = (byte)(cursorNibbleValue | (byte)(value & 0x0F));
-                                cursorLocation++;
-                                cursorMoved = true;
-
-                            }
-                        }
-                        catch (Exception)
+                            cursorNibbleValue = (byte)((value & 0x0F) << 4);
+                            cursorNibbleLocation = 1;
+                        } else
                         {
-                            //do nothing
+                            var addr = startAddr + cursorLocation;
+                            if (wrapAround && addr >= maxAddress) addr -= maxAddress;
+                            Console.WriteLine($"Writing {value:X2} to {(addr):X4}");
+                            EditingMemory[addr] = (byte)(cursorNibbleValue | (byte)(value & 0x0F));
+                            cursorLocation++;
+                            cursorMoved = true;
+
                         }
-                        break;
-                }
-                if (cursorMoved)
+                    }
+                    catch (Exception)
+                    {
+                        //do nothing
+                    }
+                    break;
+            }
+            if (cursorMoved)
+            {
+                //Clear nibble editing
+                cursorNibbleLocation = 0;
+                cursorNibbleValue = 0;
+
+                //Validate cursor position, scroll if off edge
+                if (cursorLocation >= RowLength * Lines)
                 {
-                    //Clear nibble editing
-                    cursorNibbleLocation = 0;
-                    cursorNibbleValue = 0;
-
-                    //Validate cursor position, scroll if off edge
-                    if (cursorLocation >= RowLength * Lines)
-                    {
-                        cursorLocation -= RowLength;
-                        startAddr += RowLength;
-                    }
-                    if (cursorLocation < 0)
-                    {
-                        cursorLocation += RowLength;
-                        startAddr -= RowLength;
-                    }
-
+                    cursorLocation -= RowLength;
+                    startAddr += RowLength;
+                }
+                if (cursorLocation < 0)
+                {
+                    cursorLocation += RowLength;
+                    startAddr -= RowLength;
                 }
 
-                //validate memory postion. Wrap around if out of range
-                if (wrapAround)
-                {
-                    if (startAddr < 0)
-                    {
-                        //use startAddr to store the offset from the end of memory, to position the cursor in the expected place
-                        var cursorOffset = startAddr;
-                        if (cursorOffset > 0) cursorOffset = 0;
+            }
 
-                        startAddr = maxAddress - RowLength * Lines;
-
-                        //set cursor position based on earlier calculated offset from end of memory
-                        cursorLocation = RowLength*Lines + cursorOffset;
-                    }
-                    if (startAddr > maxAddress - RowLength * Lines)
-                    {
-                        startAddr = 0;
-                        cursorLocation = 0;
-                    }
-                } else
+            //validate memory postion. Wrap around if out of range
+            if (wrapAround)
+            {
+                if (startAddr < 0)
                 {
-                    //start memory view at 0, set cursor to location 0
-                    if (startAddr < 0) startAddr = 0;
-                    if (startAddr > maxAddress - RowLength * Lines) startAddr = maxAddress - RowLength * Lines;
+                    //use startAddr to store the offset from the end of memory, to position the cursor in the expected place
+                    var cursorOffset = startAddr;
+                    if (cursorOffset > 0) cursorOffset = 0;
+
+                    startAddr = maxAddress - RowLength * Lines;
+
+                    //set cursor position based on earlier calculated offset from end of memory
+                    cursorLocation = RowLength*Lines + cursorOffset;
                 }
+                if (startAddr > maxAddress - RowLength * Lines)
+                {
+                    startAddr = 0;
+                    cursorLocation = 0;
+                }
+            } else
+            {
+                //start memory view at 0, set cursor to location 0
+                if (startAddr < 0) startAddr = 0;
+                if (startAddr > maxAddress - RowLength * Lines) startAddr = maxAddress - RowLength * Lines;
             }
 
         }
@@ -392,6 +562,96 @@ namespace VzEmulator
         private void pictureBox1_Click(object sender, EventArgs e)
         {
             this.ActiveControl = null;
+        }
+
+        //Clicking the name a label was given is how the references to it are asked for. The name
+        //rather than the row, because the name is the thing that stands for an address: the row
+        //under a click is wherever the listing happened to be scrolled to.
+        private void pictureBox1_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (!_codeMode)
+                return;
+
+            int row, column;
+            if (!CellAt(e.Location, out row, out column))
+                return;
+            if (row >= _rowCount || _labelColumns[row] < 0 || column < _labelColumns[row])
+                return;
+
+            ShowReferencesTo(_rowAddresses[row]);
+        }
+
+        //Which cell of the listing a click landed on. The painter works out the rectangle the
+        //screen is drawn into for itself, so the cell size is asked of it rather than assumed:
+        //the same arithmetic written twice is how a click starts landing on the wrong row.
+        private bool CellAt(Point location, out int row, out int column)
+        {
+            row = 0;
+            column = 0;
+
+            //The text renderer is the one that drew the screen, so it is the one asked where the
+            //screen was drawn. This form is never in graphics mode, so there is only one to ask.
+            var rect = _painter.TextModeRenderer.RenderedArea(pictureBox1.ClientSize.Width,
+                pictureBox1.ClientSize.Height);
+            if (rect.Width < 1 || rect.Height < 1)
+                return false;
+
+            var cellWidth = rect.Width / _screen.Columns;
+            var cellHeight = rect.Height / _screen.Rows;
+            if (cellWidth < 1 || cellHeight < 1)
+                return false;
+
+            var x = location.X - rect.Left;
+            var y = location.Y - rect.Top;
+            if (x < 0 || y < 0)
+                return false;
+
+            row = y / cellHeight;
+            column = x / cellWidth;
+            if (row >= _screen.Rows || column >= _screen.Columns)
+                return false;
+
+            return true;
+        }
+
+        //The instructions that branch or call an address, listed and marked. Marking means the
+        //answer survives the message box being closed: scrolling the listing to one of them shows
+        //the reference where it was found rather than only in a list.
+        private void ShowReferencesTo(ushort address)
+        {
+            var references = _disassembler.FindReferences(address);
+            var name = _labels.NameAt(address);
+            if (name == null || name == "")
+                name = String.Format("0X{0:X4}", address);
+
+            if (references.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "Nothing in memory branches or calls " + name + " as far as a scan can find.\n\n" +
+                    "A flat scan misses an address reached by falling through, or by a jump through a register.",
+                    "References to " + name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            var text = new StringBuilder();
+            var listed = 0;
+            foreach (var reference in references)
+            {
+                SearchResults.Add(reference.Address);
+                if (listed < 40)
+                {
+                    text.AppendLine(String.Format("{0:X4}  {1}", reference.Address,
+                        _disassembler.Text(reference)));
+                    listed++;
+                }
+            }
+            if (references.Count > listed)
+                text.AppendLine(String.Format("... and {0} more, marked in the listing", references.Count - listed));
+
+            MessageBox.Show(this,
+                references.Count + (references.Count == 1 ? " reference to " : " references to ") + name +
+                ":\n\n" + text.ToString(),
+                "References", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
 

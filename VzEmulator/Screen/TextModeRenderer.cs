@@ -156,15 +156,17 @@ namespace VzEmulator.Screen
 
             var sb = new StringBuilder();
             var offset = 0;
-            for (var y = 0; y < 16; y++)
+            //The screen's own geometry, not the machine's: this reads back whatever the renderer was
+            //handed, and the debugger asks for a wider one.
+            for (var y = 0; y < ScreenSizeY; y++)
             {
-                for (var x = 0; x < 32; x++)
+                for (var x = 0; x < ScreenSizeX; x++)
                 {
                     //get value
                     ushort pos;
                     unchecked
                     {
-                        pos = (ushort)(offset + y * 32 + x);
+                        pos = (ushort)(offset + y * ScreenSizeX + x);
                     }
                     var value = _Memory[_VideoMemoryStartAddress + pos];
 

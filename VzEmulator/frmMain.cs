@@ -359,6 +359,16 @@ namespace VzEmulator
             Presenter.ResetExecutionProfile();
         }
 
+        private void showMachineCodeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowMachineCode();
+        }
+
+        private void showHottestMachineCodeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowHottestMachineCode();
+        }
+
         private void showRegistersToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.DebugRegisters();

@@ -157,6 +157,7 @@
     <Compile Include="Screen\ImageGraphicsPainter.cs" />
     <Compile Include="Screen\ScreenConstants.cs" />
     <Compile Include="Screen\SearchResultsAnnotator.cs" />
+    <Compile Include="Screen\CharacterScreen.cs" />
     <Compile Include="StatusUpdater.cs" />
     <Compile Include="SystemTime.cs" />
     <Compile Include="Z80DotNetClockSynchronizer.cs" />
@@ -189,6 +190,8 @@
       <DependentUpon>frmDiskLayout.cs</DependentUpon>
     </Compile>
     <Compile Include="Debugger\ExecutionProfiler.cs" />
+    <Compile Include="Debugger\AddressLabels.cs" />
+    <Compile Include="Debugger\Z80Disassembler.cs" />
     <Compile Include="Debugger\frmExecutionProfile.cs">
       <SubType>Form</SubType>
     </Compile>

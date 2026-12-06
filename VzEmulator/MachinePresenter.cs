@@ -1,7 +1,9 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
+using VzEmulator.Debug;
 using VzEmulator.Peripherals;
 using VzEmulator.Screen;
 
@@ -363,6 +365,55 @@ namespace VzEmulator
         internal void ResetExecutionProfile()
         {
             _machine.ExecutionProfile.Reset();
+        }
+
+        //Memory as code: a listing of the instructions in the range the MC start and end fields
+        //name. The range is the user's rather than invented, so a fresh boot with nothing loaded
+        //shows an empty one instead of a guess at a program.
+        internal void ShowMachineCode()
+        {
+            var codeView = new frmMemoryView(_machine.Cpu.Memory, StartMcProgram, EndMCProgram,
+                "Machine code");
+            codeView.Show();
+        }
+
+        //The same listing, for the run the profile says was executed most. The hot addresses are
+        //marked rather than used as the range, because a run is a set of addresses and not a
+        //contiguous listing: marking keeps the whole listing legible while showing where in it the
+        //time went.
+        internal void ShowHottestMachineCode()
+        {
+            var profile = _machine.ExecutionProfile;
+            var runs = profile.NothingCounted ? new List<HotRun>() : profile.BusiestRuns(1);
+            if (runs.Count == 0)
+            {
+                MessageBox.Show("Nothing has been profiled yet. Run the machine, then ask again.");
+                return;
+            }
+
+            var run = runs[0];
+            //The listing runs to the end of memory, not to the end of the run. The run is what gets
+            //marked, not what one is allowed to see: stopping at its last address meant the hot code
+            //could be read but nothing after it could be scrolled to, and a routine is read in the
+            //company of whatever it calls.
+            var size = _machine.Cpu.Memory.Size;
+            var last = (ushort)(size <= 1 ? 0 : size - 1);
+
+            var codeView = new frmMemoryView(_machine.Cpu.Memory, run.Start, last,
+                "Hottest machine code");
+            codeView.MarkAddresses(RunAddresses(run));
+            codeView.Show();
+        }
+
+        //Every address in an inclusive run, so the listing can mark the instructions the profile
+        //counted. A run is never longer than memory, so the upper bound is the last address rather
+        //than the word one past it.
+        private static List<int> RunAddresses(HotRun run)
+        {
+            var addresses = new List<int>();
+            for (var address = (int)run.Start; address <= run.End; address++)
+                addresses.Add(address);
+            return addresses;
         }
 
         internal void ToggleUseFixedScaling()

@@ -348,7 +348,7 @@ namespace VzEmulator
             }
 
             if (TraceEnabled)
-                tracer.TraceNextInstruction();
+                tracer.TraceNextInstruction(args);
              
         }
 
