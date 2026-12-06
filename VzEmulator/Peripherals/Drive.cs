@@ -322,16 +322,12 @@ namespace VzEmulator.Peripherals
                 return;
             if (lastStepIndex >= 0 && stateIndex != lastStepIndex)
             {
-                var delta = stateIndex - lastStepIndex;
-                //The cycle wraps round, so the short way round it is the direction taken.
-                //if (delta > stepCycle.Length / 2) delta -= stepCycle.Length;
-                //if (delta < -stepCycle.Length / 2) delta += stepCycle.Length;
+                var delta = lastStepIndex - stateIndex;
 
                 //handle wrap around
-                if (delta == -7) delta = 1;
-                if (delta == 7) delta = -1;
-
-                delta = -delta;
+                var maxStepIndex = stepCycle.GetUpperBound(0);
+                if (delta == -maxStepIndex) delta = 1;
+                if (delta == maxStepIndex) delta = -1;
 
                 if (delta != 0)
                 {
