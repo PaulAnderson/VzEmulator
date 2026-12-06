@@ -238,11 +238,15 @@ namespace VzEmulator.Debug
         //the same address over and over. A name already there is never replaced. RST is excluded
         //on purpose: eight fixed addresses get no more use from a name than "RST 00" already has,
         //and the request was for the jump and call targets that the profile pointed at.
+        //
+        //A call target is named with S rather than R, because R already means a register pair in
+        //this listing's own mnemonics (LD BC, JR NZ), and a label reading R8A12 next to them reads
+        //like a register rather than like a name.
         public void NameTarget(DecodedInstruction line)
         {
             if (!line.HasTarget || Labels == null)
                 return;
-            Labels.AssignGenerated(line.Target, (line.IsCall ? "R" : "L") + String.Format("{0:X4}", line.Target));
+            Labels.AssignGenerated(line.Target, (line.IsCall ? "S" : "L") + String.Format("{0:X4}", line.Target));
         }
 
         private DecodedInstruction DecodeAt(int address)

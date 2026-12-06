@@ -192,6 +192,9 @@
     <Compile Include="Debugger\ExecutionProfiler.cs" />
     <Compile Include="Debugger\AddressLabels.cs" />
     <Compile Include="Debugger\Z80Disassembler.cs" />
+    <Compile Include="Debugger\frmReferences.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Debugger\frmExecutionProfile.cs">
       <SubType>Form</SubType>
     </Compile>

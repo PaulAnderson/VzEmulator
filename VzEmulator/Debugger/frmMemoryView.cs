@@ -64,6 +64,12 @@ namespace VzEmulator
         private TextboxValidation validation = new TextboxValidation();
         private bool IsFormClosing;
 
+        //Where the listing was before each jump into a reference, so Back can undo them one at a
+        //time. A call tree is walked down and back up, and the way up has to be a stack and not a
+        //single remembered address.
+        Stack<int> _jumpHistory = new Stack<int>();
+        frmReferences _references;
+
         public frmMemoryView(IMemoryAccessor memory, string Title = null)
             : this(memory, 0, 0, Title, false)
         {
@@ -557,6 +563,11 @@ namespace VzEmulator
         private void frmMemoryView_FormClosing(object sender, FormClosingEventArgs e)
         {
             IsFormClosing = true;
+
+            //The list is a window on this listing, so it cannot outlive it: a click in it would be
+            //a click on a form that has gone.
+            if (_references != null)
+                _references.Close();
         }
 
         private void pictureBox1_Click(object sender, EventArgs e)
@@ -614,44 +625,74 @@ namespace VzEmulator
             return true;
         }
 
-        //The instructions that branch or call an address, listed and marked. Marking means the
-        //answer survives the message box being closed: scrolling the listing to one of them shows
-        //the reference where it was found rather than only in a list.
+        //The instructions that branch or call an address, in a list you can go into. The
+        //references are marked in the listing at the same time, so the answer survives this window
+        //being closed: scrolling to one of them shows the reference where it was found.
         private void ShowReferencesTo(ushort address)
         {
-            var references = _disassembler.FindReferences(address);
+            foreach (var reference in _disassembler.FindReferences(address))
+                SearchResults.Add(reference.Address);
+
             var name = _labels.NameAt(address);
             if (name == null || name == "")
                 name = String.Format("0X{0:X4}", address);
 
-            if (references.Count == 0)
+            //One window rather than one per click, so a second label does not bury the first under
+            //it. It is shown rather than displayed, because the listing behind it has to stay
+            //readable and clickable while the list is being walked.
+            if (_references == null)
             {
-                MessageBox.Show(this,
-                    "Nothing in memory branches or calls " + name + " as far as a scan can find.\n\n" +
-                    "A flat scan misses an address reached by falling through, or by a jump through a register.",
-                    "References to " + name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                _references = new frmReferences(this);
+                _references.FormClosed += _references_FormClosed;
+                _references.Show(this);
+            }
+
+            _references.ShowReferences(_disassembler, address, name);
+            _references.BringToFront();
+        }
+
+        private void _references_FormClosed(object sender, FormClosedEventArgs e)
+        {
+            _references = null;
+            _jumpHistory.Clear();
+        }
+
+        //Whether there is anywhere to go back to. The list asks so it can grey the button out
+        //rather than let a click do nothing and leave the user wondering why.
+        public bool CanGoBack
+        {
+            get { return _jumpHistory.Count > 0; }
+        }
+
+        //Move the listing so the given instruction is the first row on screen, remembering where it
+        //was so the walk can be undone.
+        //
+        //The listing's end is widened rather than the jump refused. A reference is found by a scan
+        //of all of memory, so a call from the ROM into the middle of a program is normal, and
+        //refusing it would mean the commonest click in the window did nothing. Walking out of the
+        //listed range is what following a call into a library looks like, so the range grows to
+        //cover it rather than fighting it.
+        internal void GotoAddress(int address)
+        {
+            _jumpHistory.Push(startAddr);
+
+            if (address > _codeEnd)
+                _codeEnd = (ushort)address;
+
+            startAddr = address;
+
+            txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
+        }
+
+        //Undo the last jump. Pressed until the history runs out, which leaves the listing where it
+        //was before any of them.
+        internal void GoBack()
+        {
+            if (_jumpHistory.Count == 0)
                 return;
-            }
 
-            var text = new StringBuilder();
-            var listed = 0;
-            foreach (var reference in references)
-            {
-                SearchResults.Add(reference.Address);
-                if (listed < 40)
-                {
-                    text.AppendLine(String.Format("{0:X4}  {1}", reference.Address,
-                        _disassembler.Text(reference)));
-                    listed++;
-                }
-            }
-            if (references.Count > listed)
-                text.AppendLine(String.Format("... and {0} more, marked in the listing", references.Count - listed));
-
-            MessageBox.Show(this,
-                references.Count + (references.Count == 1 ? " reference to " : " references to ") + name +
-                ":\n\n" + text.ToString(),
-                "References", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            startAddr = _jumpHistory.Pop();
+            txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
         }
 
 
