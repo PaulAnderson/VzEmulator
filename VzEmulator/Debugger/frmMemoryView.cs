@@ -53,13 +53,30 @@ namespace VzEmulator
         Z80Disassembler _disassembler;
         AddressLabels _labels;
 
+        //The machine, when the caller handed one over, and the state that follows it. Null in the
+        //byte view and in every other window this form opens for, so every piece of following is
+        //guarded on it and none of those windows change what they do.
+        ICpu _cpu;
+        bool _following;
+        Timer FollowTimer;
+
+        //Ticking the box from code - when scrolling turns following off, say - must not bounce back
+        //through the box's own handler and turn following on again.
+        bool _changingFollowBox;
+
         //What is on screen right now, so a click can be answered. The listing is redrawn every
         //ten milliseconds and a click has to be resolved against the rows that were drawn, not
         //against a scan of memory: the row under the cursor is the one the user is pointing at.
         FormsGraphicsPainter _painter;
+        SearchResultsAnnotator _annotator;
         ushort[] _rowAddresses;
         int[] _labelColumns;
         int _rowCount;
+
+        //What was decoded on the last pass. Kept rather than left as a local because the follow
+        //decision has to know where the last row ends, and so has the highlight.
+        List<DecodedInstruction> _rows;
+        int _pcRow = -1;
 
         private TextboxValidation validation = new TextboxValidation();
         private bool IsFormClosing;
@@ -86,7 +103,21 @@ namespace VzEmulator
         {
         }
 
+        //The same listing, with the machine alongside it so it can be followed. Following is not
+        //switched on by asking for the listing: the box starts unticked and the listing is static
+        //until it is asked to move.
+        public frmMemoryView(IMemoryAccessor memory, ushort start, ushort end, string Title, ICpu cpu)
+            : this(memory, start, end, Title, true, cpu)
+        {
+        }
+
         private frmMemoryView(IMemoryAccessor memory, ushort start, ushort end, string Title, bool codeMode)
+            : this(memory, start, end, Title, codeMode, null)
+        {
+        }
+
+        private frmMemoryView(IMemoryAccessor memory, ushort start, ushort end, string Title,
+            bool codeMode, ICpu cpu)
         {
             InitializeComponent();
 
@@ -97,6 +128,7 @@ namespace VzEmulator
 
             _codeMode = codeMode;
             _codeEnd = end;
+            _cpu = cpu;
 
             //The code view asks for more columns than the machine has, because a whole disassembly
             //line does not fit in thirty-two. Nothing else changes: the painter is given the
@@ -110,8 +142,12 @@ namespace VzEmulator
             _painter = new FormsGraphicsPainter(pictureBox1, _screen.Cells, 5, _screen.Columns, _screen.Rows);
             _painter.UseFixedScale = true;
             //The screen's own marks are what the annotator highlights, so there is one set of
-            //offsets rather than a second one the refresh has to keep in step with.
-            _painter.Annotator = new SearchResultsAnnotator() { SearchResults = _screen.Marks };
+            //offsets rather than a second one the refresh has to keep in step with. The annotator
+            //is kept because the code view marks a second kind of highlight into it - the row the
+            //machine is on - and that has to be told apart from a search hit on screen.
+            _annotator = new SearchResultsAnnotator();
+            _annotator.SearchResults = _screen.Marks;
+            _painter.Annotator = _annotator;
 
             pictureBox1.MouseDown += new MouseEventHandler(pictureBox1_MouseDown);
 
@@ -138,6 +174,19 @@ namespace VzEmulator
                 txtLabelName.Visible = true;
                 btnRename.Visible = true;
                 label2.Visible = true;
+
+                if (_cpu != null)
+                {
+                    //Only a listing that was handed a machine can follow one. The box starts
+                    //unticked, so asking for a listing shows a listing and not a moving window.
+                    chkFollow.Visible = true;
+                    //Built and stopped here rather than started: the box starts un-ticked, so
+                    //nothing follows until it is asked to, and starting a timer whose every tick
+                    //immediately returns would only be confusing to read.
+                    FollowTimer = new Timer();
+                    FollowTimer.Interval = 250; //ms
+                    FollowTimer.Tick += (v, a) => FollowMachine();
+                }
             }
 
             ReadAddrFromTextBox();
@@ -169,6 +218,10 @@ namespace VzEmulator
         }
         private new void Scroll(int mouseWheelDelta)
         {
+            //The user's own scrolling takes over. Stated before the window moves, so a following
+            //tick cannot slip in between the two and move it back.
+            StopFollowing();
+
             if (mouseWheelDelta != 0)
             {
                 var delta = mouseWheelDelta / RowLength;
@@ -252,7 +305,13 @@ namespace VzEmulator
             _screen.Clear(useLightColour);
             _screen.ClearMarks();
 
+            //The machine's row goes too, so it is cleared here with the rest rather than being
+            //tracked across a window that has just moved.
+            _annotator.FollowResults.Clear();
+            _pcRow = -1;
+
             _rowCount = 0;
+            _rows = null;
             for (var i = 0; i < _screen.Rows; i++)
                 _labelColumns[i] = -1;
 
@@ -263,20 +322,20 @@ namespace VzEmulator
                 return;
             }
 
-            var rows = _disassembler.Disassemble((ushort)startAddr, _codeEnd, _screen.Rows);
+            _rows = _disassembler.Disassemble((ushort)startAddr, _codeEnd, _screen.Rows);
 
             //A row that did not fit gives its place to the notice, so the listing never claims to
             //be complete when it is not.
             var noticeRow = -1;
-            if (_disassembler.StoppedEarly && rows.Count >= _screen.Rows)
+            if (_disassembler.StoppedEarly && _rows.Count >= _screen.Rows)
             {
-                rows.RemoveAt(rows.Count - 1);
+                _rows.RemoveAt(_rows.Count - 1);
                 noticeRow = _screen.Rows - 1;
             }
 
-            for (var row = 0; row < rows.Count; row++)
+            for (var row = 0; row < _rows.Count; row++)
             {
-                var line = rows[row];
+                var line = _rows[row];
                 _rowAddresses[row] = line.Address;
 
                 //Names are handed out as the listing is drawn, so the first row to reach a target
@@ -310,13 +369,181 @@ namespace VzEmulator
                 }
             }
 
-            _rowCount = rows.Count;
+            _rowCount = _rows.Count;
 
             if (noticeRow >= 0)
             {
                 _screen.WriteString(noticeRow, 0,
                     "more from " + String.Format("0X{0:X4}", _disassembler.TruncatedAt), false);
             }
+
+            //The row the machine is on, marked on every pass and not only when following moves the
+            //window: between two follow ticks the PC walks down the middle of the screen and the
+            //highlight has to walk with it. Cost is one scan of the rows already drawn.
+            if (_cpu != null)
+            {
+                _pcRow = FindPcRow((int)_cpu.Registers.PC);
+                if (_pcRow >= 0)
+                    _screen.Mark(_pcRow, 0, TextColumn + _disassembler.Text(_rows[_pcRow]).Length,
+                        _annotator.FollowResults);
+            }
+        }
+
+        //Which drawn row the machine is on, or -1 when it is not on screen. The upper bound of a
+        //row is the address the row below it starts at, which is what puts a PC that landed
+        //mid-instruction on the right row without needing to know how long the instruction is.
+        private int FindPcRow(int pc)
+        {
+            if (_rowCount == 0 || _rows == null)
+                return -1;
+
+            var last = _rowCount - 1;
+
+            //The last row has no row below it to bound it with, so it is bounded by the end of the
+            //instruction drawn on it. Everything past that is off the screen, above or below.
+            var end = _rows[last].Address + _rows[last].Length;
+
+            if (pc < _rowAddresses[0] || pc >= end)
+                return -1;
+
+            for (var row = 0; row < last; row++)
+            {
+                if (pc >= _rowAddresses[row] && pc < _rowAddresses[row + 1])
+                    return row;
+            }
+
+            return last;
+        }
+
+        //One decision about where the window goes, at most four times a second. The listing itself
+        //is redrawn ten times a second by the refresh timer; this is the only thing that moves it.
+        //
+        //The rate and the distance are deliberately separate, and that separation is the whole of
+        //the fix. A Z80 at full speed leaves sixteen rows in well under a millisecond, so a window
+        //that chased it every tick would move up to a hundred times a second by amounts too small
+        //to read - a blur, and a blur that is always behind. So the window either holds still, or
+        //makes a move big enough to follow.
+        private void FollowMachine()
+        {
+            if (!_following || _cpu == null)
+                return;
+
+            var pc = _cpu.Registers.PC;
+
+            //The row is found from the machine rather than taken from the last refresh. They are
+            //usually the same answer, but the refresh and this tick are separate timers and the
+            //machine can have moved between them; a decision made from a row that is one refresh
+            //old is a decision about a window that is no longer on screen.
+            var row = FindPcRow((int)pc);
+
+            //Nothing to follow onto until there are rows on screen.
+            if (row < 0)
+            {
+                //The machine has left the listing altogether. Scrolling towards it would be a blur
+                //that arrives late, so put the window on top of it instead: one move, and the PC is
+                //on the first row with a screen of code below it.
+                //
+                //The listing's end is widened rather than the jump refused, for the reason a click
+                //on a label widens it: the machine runs wherever it likes, and a call out of the
+                //listed range into a library or the ROM is normal. A range the machine has walked
+                //out of is not an error, and reporting it four times a second would be.
+                if (pc > _codeEnd)
+                    _codeEnd = pc;
+
+                MoveListingTo(pc);
+                return;
+            }
+
+            var margin = _screen.Rows / 4;
+
+            //Deep enough into the listing that the row is easy to keep track of. Leave it alone and
+            //let the highlight walk down it, which is what makes a running program readable at all.
+            if (row >= margin && row < _screen.Rows - margin)
+                return;
+
+            //The machine is near the bottom. Pull it back to the middle before it runs off the end,
+            //so the next screenful is already on screen when it gets there.
+            //
+            //The rows already drawn are indexed rather than memory walked backwards over: a
+            //disassembly only goes forward, so there is no way to ask what instruction is eight
+            //before this one. Clamped at the first row, which is also what makes the top of a
+            //listing hold still rather than being a special case - there is nowhere to scroll back
+            //to, and the answer there is the same answer as the middle band.
+            if (row >= _screen.Rows - margin)
+            {
+                var centre = row - _screen.Rows / 2;
+                if (centre < 0) centre = 0;
+                MoveListingTo(_rowAddresses[centre]);
+            }
+        }
+
+        //Move the listing, and say so in the address box. Following writes it the way the main
+        //window's fields do rather than unconditionally, so it cannot eat a half-typed address.
+        private void MoveListingTo(int address)
+        {
+            if (address == startAddr)
+                return;
+
+            startAddr = address;
+
+            if (txtStartAddress.Focused)
+                return;
+
+            txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
+        }
+
+        //Following on or off. The box and the flag are kept in step by hand, because the user's
+        //scrolling turns following off and has to show that on the box without the box turning
+        //following back on again.
+        private void SetFollowing(bool follow)
+        {
+            if (chkFollow != null && chkFollow.Checked != follow)
+            {
+                _changingFollowBox = true;
+                try
+                {
+                    chkFollow.Checked = follow;
+                }
+                finally
+                {
+                    _changingFollowBox = false;
+                }
+            }
+
+            _following = follow && _cpu != null;
+
+            if (!_following)
+            {
+                if (FollowTimer != null)
+                    FollowTimer.Stop();
+                return;
+            }
+
+            if (FollowTimer == null)
+                return;
+
+            //Answer straight away rather than making the user wait out the interval, then let the
+            //timer keep the window with the machine from here on.
+            FollowTimer.Start();
+            FollowMachine();
+        }
+
+        //Called from every seam where the user moves the listing themselves. The box un-ticks, and
+        //that un-ticking is the whole of the feedback: nothing resumes following except the box.
+        private void StopFollowing()
+        {
+            if (!_following)
+                return;
+
+            SetFollowing(false);
+        }
+
+        private void chkFollow_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_changingFollowBox)
+                return;
+
+            SetFollowing(chkFollow.Checked);
         }
 
         //A listing moves by screens of bytes rather than by a cursor, because there is no cursor to
@@ -340,6 +567,10 @@ namespace VzEmulator
                 default:
                     return;
             }
+
+            //A key that moved the listing is the user's move, so following stops. Stated before the
+            //window moves, so a following tick cannot slip in between the two.
+            StopFollowing();
 
             if (startAddr < 0) startAddr = 0;
             if (startAddr > _codeEnd) startAddr = _codeEnd;
@@ -674,6 +905,10 @@ namespace VzEmulator
         //cover it rather than fighting it.
         internal void GotoAddress(int address)
         {
+            //Walking into a reference is a deliberate look elsewhere, and following undoing it
+            //straight away would make the call tree impossible to walk.
+            StopFollowing();
+
             _jumpHistory.Push(startAddr);
 
             if (address > _codeEnd)

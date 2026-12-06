@@ -372,8 +372,10 @@ namespace VzEmulator
         //shows an empty one instead of a guess at a program.
         internal void ShowMachineCode()
         {
+            //The CPU is handed over so the listing can follow the machine, though it starts off:
+            //following is a thing you ask for from the box in the window rather than a default.
             var codeView = new frmMemoryView(_machine.Cpu.Memory, StartMcProgram, EndMCProgram,
-                "Machine code");
+                "Machine code", _machine.Cpu);
             codeView.Show();
         }
 
@@ -400,7 +402,7 @@ namespace VzEmulator
             var last = (ushort)(size <= 1 ? 0 : size - 1);
 
             var codeView = new frmMemoryView(_machine.Cpu.Memory, run.Start, last,
-                "Hottest machine code");
+                "Hottest machine code", _machine.Cpu);
             codeView.MarkAddresses(RunAddresses(run));
             codeView.Show();
         }

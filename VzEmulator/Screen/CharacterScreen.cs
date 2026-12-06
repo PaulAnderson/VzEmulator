@@ -96,6 +96,15 @@ namespace VzEmulator.Screen
 
         public void Mark(int row, int column, int length)
         {
+            Mark(row, column, length, _marks);
+        }
+
+        //The same cells, marked into a set the caller owns. The code view marks two things that
+        //have to look different on screen - what a search found, and the row the machine is
+        //executing - and only the caller knows which is which, so the set comes with it rather
+        //than being another property of the screen.
+        public void Mark(int row, int column, int length, HashSet<int> marks)
+        {
             if (row < 0 || row >= _rows)
                 return;
 
@@ -104,7 +113,7 @@ namespace VzEmulator.Screen
                 var at = column + i;
                 if (at < 0 || at >= _columns)
                     continue;
-                _marks.Add(row * _columns + at);
+                marks.Add(row * _columns + at);
             }
         }
 

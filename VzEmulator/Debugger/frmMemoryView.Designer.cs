@@ -38,6 +38,7 @@
             this.txtLabelAddress = new System.Windows.Forms.TextBox();
             this.txtLabelName = new System.Windows.Forms.TextBox();
             this.btnRename = new System.Windows.Forms.Button();
+            this.chkFollow = new System.Windows.Forms.CheckBox();
             this.pictureBox1 = new System.Windows.Forms.PictureBox();
             this.pnlTop.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
@@ -55,6 +56,7 @@
             this.pnlTop.Controls.Add(this.txtLabelAddress);
             this.pnlTop.Controls.Add(this.txtLabelName);
             this.pnlTop.Controls.Add(this.btnRename);
+            this.pnlTop.Controls.Add(this.chkFollow);
             this.pnlTop.Dock = System.Windows.Forms.DockStyle.Top;
             this.pnlTop.Location = new System.Drawing.Point(0, 0);
             this.pnlTop.Name = "pnlTop";
@@ -163,8 +165,25 @@
             this.btnRename.Visible = false;
             this.btnRename.Click += new System.EventHandler(this.btnRename_Click);
             //
+            //chkFollow
+            //
+            //Belongs to the code view, which is the only mode that is handed a machine to follow,
+            //so like the label controls it starts hidden and the code view shows it. Un-ticking it
+            //is also how the view says it has stopped following because the user scrolled.
+            //
+            this.chkFollow.AutoSize = true;
+            this.chkFollow.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.chkFollow.Location = new System.Drawing.Point(300, 12);
+            this.chkFollow.Name = "chkFollow";
+            this.chkFollow.Size = new System.Drawing.Size(196, 24);
+            this.chkFollow.TabIndex = 14;
+            this.chkFollow.Text = "Follow the machine";
+            this.chkFollow.UseVisualStyleBackColor = true;
+            this.chkFollow.Visible = false;
+            this.chkFollow.CheckedChanged += new System.EventHandler(this.chkFollow_CheckedChanged);
+            //
             // pictureBox1
-            // 
+            //
             this.pictureBox1.BackColor = System.Drawing.Color.Green;
             this.pictureBox1.Dock = System.Windows.Forms.DockStyle.Fill;
             this.pictureBox1.Location = new System.Drawing.Point(0, 46);
@@ -208,5 +227,6 @@
         private System.Windows.Forms.TextBox txtLabelAddress;
         private System.Windows.Forms.TextBox txtLabelName;
         private System.Windows.Forms.Button btnRename;
+        private System.Windows.Forms.CheckBox chkFollow;
     }
 }

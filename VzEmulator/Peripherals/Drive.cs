@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Remoting;
+using System.Windows.Forms;
 using static System.Windows.Forms.VisualStyles.VisualStyleElement.TrackBar;
 using static VzEmulator.Peripherals.Disk;
 
@@ -311,7 +312,7 @@ namespace VzEmulator.Peripherals
         //nibbles 1,9,8,C,4,6,2,3 - so a change to the next state in that cycle is one step of
         //the head. Recognising the cycle rather than fixed three-value sequences is what lets a
         //continuous walk be counted, and how many steps make a track is one constant here.
-        private const int StepsPerTrack = 2;
+        private const int StepsPerTrack = 4;
         private int[] stepCycle = new int[] { 1, 9, 8, 12, 4, 6, 2, 3 };
 
         private void Step(byte stepNo)
@@ -323,8 +324,15 @@ namespace VzEmulator.Peripherals
             {
                 var delta = stateIndex - lastStepIndex;
                 //The cycle wraps round, so the short way round it is the direction taken.
-                if (delta > stepCycle.Length / 2) delta -= stepCycle.Length;
-                if (delta < -stepCycle.Length / 2) delta += stepCycle.Length;
+                //if (delta > stepCycle.Length / 2) delta -= stepCycle.Length;
+                //if (delta < -stepCycle.Length / 2) delta += stepCycle.Length;
+
+                //handle wrap around
+                if (delta == -7) delta = 1;
+                if (delta == 7) delta = -1;
+
+                delta = -delta;
+
                 if (delta != 0)
                 {
                     diskPosition += delta;
