@@ -446,7 +446,7 @@ namespace VzEmulator
         {
             var imageForm = new Form();
             imageForm.Text = "Font Tile Viewer";
-            imageForm.BackgroundImage = ((TextModeRenderer)graphicsPainter.TextModeRenderer)._FontBitmap.Bitmap;
+            imageForm.BackgroundImage = graphicsPainter.TextModeRenderer._FontBitmap.Bitmap;
             imageForm.BackgroundImageLayout = ImageLayout.None;
             imageForm.Show();
         }
@@ -498,25 +498,36 @@ namespace VzEmulator
             var imagePainter = new ImageGraphicsPainter(_machine.VideoMemory.Content, _machine.OutputLatch, 0, _machine.AuExtendedGraphicsLatch);
             return imagePainter.GetImage();
         }
+        //The screen as text, read back by the renderer that drew it rather than by a second reading
+        //of the same memory. There used to be two versions of the display-code-to-ASCII mapping here
+        //and in the renderer, and they already disagreed about codes below 0x20; the renderer's is
+        //the one that mirrors what is actually drawn, so it is the one that stays.
+        //
+        //The shape is decided here rather than in the renderer: one line per screen row so that a
+        //form keeps its gaps, no trailing spaces on a line that runs to the edge, and no empty lines
+        //at the top or bottom.
         internal string GetScreenText()
         {
-            var videoMemory = _machine.VideoMemory.Content;
-            //create string based on videomemory
+            if (graphicsPainter == null)
+                return "";
+
+            var rows = graphicsPainter.TextModeRenderer.GetText().Split('\n');
+
+            //Blank rows are worth keeping - they are the gaps in a form - but the ones at either end
+            //are the screen's own margins, not anything the program drew.
+            var first = 0;
+            var last = rows.Length - 1;
+            while (first <= last && rows[first].Trim().Length == 0) first++;
+            while (last >= first && rows[last].Trim().Length == 0) last--;
+
             var text = "";
-            //loop through display memory and build up a string consisting of multiple lines. The end of a line is the shortest of the end of the line in memory (32 chars), or the last non-space (0x00, 0x20) character in that line
-            for (int line = 0; line < 16; line++)
+            for (var row = first; row <= last; row++)
             {
-                var lineText = "";
-                for (int charPos = 0; charPos < 32; charPos++)
-                {
-                    var charCode = videoMemory[line * 32 + charPos];
-                    if ((charCode & 0x60) == 0x60) charCode -= 0x40; //map on-screen character set to ascii
-                    lineText += (char)charCode;
-                }
-                lineText = lineText.TrimEnd();
-                text += lineText + "\r\n";
+                if (row > first)
+                    text += "\r\n";
+                text += rows[row].TrimEnd();
             }
-            text=text.Trim(new char[] { '\r', '\n' });
+
             return text;
         }
 

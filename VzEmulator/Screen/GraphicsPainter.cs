@@ -20,7 +20,10 @@ namespace VzEmulator.Screen
 
         public readonly ILatchValue ExtendedGraphicsLatch;
 
-        public Renderer TextModeRenderer { get; private set; }
+        //Typed as the text renderer rather than as the base it derives from, because reading the
+        //screen back as text is something only it can do - it is the one that knows the character
+        //grid, and GraphicsModeRenderer has none. Callers were already casting to this type.
+        public TextModeRenderer TextModeRenderer { get; private set; }
         public Renderer GraphicsModeRenderer { get; private set; }
 
         internal GraphicsPainter(Byte[] VideoMemory, ILatchValue outputLatch, int RenderStartAddress, ILatchValue extendedGraphicsLatch = null, int screenSizeX = 32, int screenSizeY = 16)

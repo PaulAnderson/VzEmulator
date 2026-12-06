@@ -151,6 +151,9 @@ namespace VzEmulator.Screen
             }
         }
 
+        //The screen as text, one row per line, faithful to the grid: no trimming, no collapsing of
+        //blank rows. What a caller wants to do with the shape of that - drop the trailing spaces a
+        //full row of blanks leaves, or drop the empty rows at the top - is the caller's decision.
         public string GetText()
         {
 
@@ -181,7 +184,11 @@ namespace VzEmulator.Screen
                     {
                         sb.Append('#');
                     }
+                    else
                     {
+                        //Anything the two branches above did not produce a character for - a raw
+                        //display code outside the printable range - reads back as a space rather than
+                        //as nothing, so the row keeps its width.
                         sb.Append(' ');
                     }
                 }

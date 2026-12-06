@@ -45,6 +45,7 @@
             this.exitToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.copyTextToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.saveTextFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.copyImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.captureScreenOutputToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.pasteTextToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -271,6 +272,7 @@
             // 
             this.editToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.copyTextToolStripMenuItem,
+            this.saveTextFileToolStripMenuItem,
             this.copyImageToolStripMenuItem,
             this.captureScreenOutputToolStripMenuItem,
             this.pasteTextToolStripMenuItem});
@@ -285,7 +287,17 @@
             this.copyTextToolStripMenuItem.Size = new System.Drawing.Size(348, 34);
             this.copyTextToolStripMenuItem.Text = "Copy Screen Text";
             this.copyTextToolStripMenuItem.Click += new System.EventHandler(this.copyTextToolStripMenuItem_Click);
-            // 
+            //
+            // saveTextFileToolStripMenuItem
+            //
+            // No image, unlike the items around it: the ones above take theirs from
+            //Properties.Resources, and adding a resource there needs a build this project cannot
+            //run from the command line. A text item next to two copy items needs no icon to be read.
+            this.saveTextFileToolStripMenuItem.Name = "saveTextFileToolStripMenuItem";
+            this.saveTextFileToolStripMenuItem.Size = new System.Drawing.Size(348, 34);
+            this.saveTextFileToolStripMenuItem.Text = "Save Screen Text To Text File";
+            this.saveTextFileToolStripMenuItem.Click += new System.EventHandler(this.saveTextFileToolStripMenuItem_Click);
+            //
             // copyImageToolStripMenuItem
             // 
             this.copyImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.CopyImage;
@@ -968,6 +980,7 @@
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem copyTextToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem saveTextFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem copyImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem pasteTextToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem captureScreenOutputToolStripMenuItem;

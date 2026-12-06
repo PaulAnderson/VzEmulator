@@ -278,8 +278,7 @@ namespace VzEmulator
 
             if (resetting)
             {
-                Cpu.Reset();
-                router.Reset();
+                ResetMachineState();
                 resetting = false;
             }
 
@@ -513,7 +512,7 @@ namespace VzEmulator
                 Cpu.MemoryAccess += OnCpuBusAccess;
                 Cpu.PortAccess += OnCpuBusAccess;
 
-                Cpu.Reset();
+                ResetMachineState();
                 StartCpuTask();
 
                 cpuIsSetup = true;
@@ -524,7 +523,7 @@ namespace VzEmulator
                 memory.SetContents(0, program);
 
                 if (Cpu.IsHalted)
-                    Cpu.Reset();
+                    ResetMachineState();
                 else
                     resetting = true;
             }
@@ -564,9 +563,21 @@ namespace VzEmulator
                 drive.AttachDriveWatcher(attachedDriveWatcher);
         }
 
-        internal void SetClockSync(bool clockSynced)
+        //Everything a running machine carries over from one program to the next. There were three
+        //places that restarted the machine and they did not all reset the same things: the deferred
+        //path reset the cpu and the peripherals but not the profiler, and the two Setup paths
+        //reset the cpu alone. A profile from the program that was just replaced would then be
+        //shown as if it belonged to the one that was loaded.
+        //
+        //The rate counters are deliberately not cleared here. The stats timer divides them by the
+        //interval and zeroes them every 500 ms, and SetCyclesCallback uses ClockCycleCount as the
+        //base for a pending callback - resetting them mid-flight would both lose a rate reading and
+        //leave that callback waiting for a cycle count that has already gone backwards.
+        private void ResetMachineState()
         {
-            throw new NotImplementedException();
+            Cpu.Reset();
+            router.Reset();
+            executionProfile.Reset();
         }
 
         internal void Call(ushort v)

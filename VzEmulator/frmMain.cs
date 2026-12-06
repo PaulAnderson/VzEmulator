@@ -637,6 +637,23 @@ namespace VzEmulator
             Clipboard.SetText(screenText);
         }
 
+        //The same text the clipboard gets, to a file instead, so a listing can be kept or diffed.
+        //The machine keeps running: the screen is read where it is, rather than by pausing it.
+        private void saveTextFileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var dlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "txt", Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*" };
+            if (dlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            var screenText = Presenter.GetScreenText();
+            File.WriteAllText(dlg.FileName, screenText);
+
+            var fileName = Path.GetFileName(dlg.FileName);
+            toolStripStatusLabel1.Text = $"Saved screen text {fileName}";
+        }
+
         private void copyImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var screen = Presenter.GetScreenImage();
