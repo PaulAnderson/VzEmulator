@@ -22,6 +22,12 @@ namespace VzEmulator
 
         private bool cpuIsSetup = false;
         private bool resetting;
+
+        // When false, StartCpuTask does not start the CPU thread. The headless command line
+        // disassembler sets this before Setup so it can mount disk images, load programs and
+        // wire up its own stop callback before a single instruction executes, which makes a
+        // boot run reproducible. The GUI always leaves it true (default).
+        internal bool AutoStartCpu { get; set; } = true;
         private InstructionTracer tracer;
         private ExecutionProfiler executionProfile = new ExecutionProfiler();
         private readonly PeripheralRouter router = new PeripheralRouter();
@@ -109,7 +115,7 @@ namespace VzEmulator
 
         internal void StartCpuTask()
         {
-            if (Cpu != null)
+            if (Cpu != null && AutoStartCpu)
                 Task.Run(() => Cpu.Continue());
         }
 

@@ -36,12 +36,16 @@ namespace VzEmulator
             _machine.TraceEnabled = value;
         }
 
-        internal void Start(string userFileName)
+        internal void Start(string userFileName, bool headless = false, string romFile = null)
         {
 
             string fileName;
 
-            if (File.Exists(romFilename))
+            if (romFile != null)
+            {
+                fileName = romFile;
+            }
+            else if (File.Exists(romFilename))
             {
                 fileName = romFilename;
             }
@@ -71,17 +75,23 @@ namespace VzEmulator
                 }
             }
             _machine.ClockSynced = false;
+            //Headless runs stop the CPU at Setup so the caller can mount disks, load programs
+            //and install its own stop callback before anything executes (deterministic runs).
+            _machine.AutoStartCpu = !headless;
             _machine.Setup(program);
 
-            int targetCycleCount = 10000000;
-            _machine.SetCyclesCallback(() =>
+            if (!headless)
             {
-               
-                LatestImage = graphicsPainter.GetImage();
+                int targetCycleCount = 10000000;
+                _machine.SetCyclesCallback(() =>
+                {
 
-                
-                //todo back up state, ready to load next program
-            },targetCycleCount);
+                    LatestImage = graphicsPainter.GetImage();
+
+
+                    //todo back up state, ready to load next program
+                }, targetCycleCount);
+            }
 
         }
         public Bitmap GetImage()
