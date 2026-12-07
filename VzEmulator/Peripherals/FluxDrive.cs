@@ -254,7 +254,7 @@ namespace VzEmulator.Peripherals
         //nibbles 1,9,8,C,4,6,2,3 - so a change to the next state in that cycle is one step of
         //the head. Recognising the cycle rather than fixed three-value sequences is what lets a
         //continuous walk be counted, and how many steps make a track is one constant here.
-        private const int StepsPerTrack = 2;
+        private const int StepsPerTrack = 4;
         private int[] stepCycle = new int[] { 1, 9, 8, 12, 4, 6, 2, 3 };
 
         private void Step(byte stepNo)
@@ -264,10 +264,13 @@ namespace VzEmulator.Peripherals
                 return;
             if (lastStepIndex >= 0 && stateIndex != lastStepIndex)
             {
-                var delta = stateIndex - lastStepIndex;
-                //The cycle wraps round, so the short way round it is the direction taken.
-                if (delta > stepCycle.Length / 2) delta -= stepCycle.Length;
-                if (delta < -stepCycle.Length / 2) delta += stepCycle.Length;
+                var delta = lastStepIndex - stateIndex;
+
+                //handle wrap around
+                var maxStepIndex = stepCycle.GetUpperBound(0);
+                if (delta == -maxStepIndex) delta = 1;
+                if (delta == maxStepIndex) delta = -1;
+
                 if (delta != 0)
                 {
                     diskPosition += delta;

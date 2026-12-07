@@ -122,9 +122,10 @@ index difference. Three details make the direction right:
   `7 → 0`) are the only non-adjacent differences. The code corrects `delta == ±7` to `∓1`; every
   other non-zero difference is already a single step either way. (An earlier, generic
   shortest-way-round normalisation is still in the file, commented out beside its replacement.)
-- **The sign is flipped** (`delta = -delta`) before it is applied. The cycle is ordered in the
-  homing direction — towards track 0 — so stepping that way must *decrease* `diskPosition`; the
-  flip is what ties the cycle's order to the track counter's direction.
+- **The difference is taken last-minus-current** (`lastStepIndex - stateIndex`). The cycle is
+  ordered in the homing direction — towards track 0 — so stepping that way must *decrease*
+  `diskPosition`; the subtraction order is what ties the cycle's order to the track counter's
+  direction.
 - **Out-of-cycle nibbles are ignored entirely** — `Step` returns without touching
   `lastStepIndex`, so a stray value cannot corrupt the remembered state. A repeated write of the
   same in-cycle value is likewise a no-op, which is what makes the drive-selection writes that
@@ -317,10 +318,9 @@ Listed as observations, in the order a reader would hit them:
   values no longer agree with it: `diskPosition = 10` means track 2, while `diskCurrentTrack`
   starts at 5. The two only converge after the first step moves the head and `ClampHeadPosition()`
   recomputes the track — so a read taken before any stepping reports track 5's bytes.
-- The wraparound correction is hard-coded for the eight-state cycle (`delta == ±7`), and the
-  direction convention is an in-place sign flip (`delta = -delta`) whose reasoning lives only in
-  §3 — the earlier generic shortest-way-round normalisation sits commented out in `Step()` beside
-  its replacement.
+- The wraparound correction is hard-coded for the eight-state cycle (`delta == ±maxStepIndex`),
+  and the direction convention — last-minus-current, so homing decreases position — is explained
+  only in §3.
 - Nibbles outside the eight-state cycle are silently dropped: `Step` returns without updating
   `lastStepIndex`, so a write the cycle does not model neither moves the head nor disturbs the
   remembered state.
