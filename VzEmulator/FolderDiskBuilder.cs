@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace VzEmulator
 {
     /// <summary>
     /// F10: synthesises a complete CP-M-DOS disk image (99,200 bytes) from a folder of
-    /// .vz files, so the ROM's own DIR/LOAD handlers read it as a real formatted floppy.
+    /// .vz (BASIC/machine-code programs) and .txt (data) files, so the ROM's own
+    /// DIR/LOAD/OPEN/IN# handlers read it as a real formatted floppy.
     /// The on-disk layout is documented in Tech Info\Disk Image Formats.md, section 3
     /// ("The CP-M-DOS layout inside a .dsk"), verified against Disk1.dsk and the ROM
     /// disassembly. v1 boundary: machine SAVEs land in the mounted image and persist via
@@ -36,10 +38,13 @@ namespace VzEmulator
         // Record type mirrors what the ROM's own writers emit and what its loaders accept:
         // SAVE writes 'T' for BASIC (0x4469) and BSAVE writes 'B' for memory blocks (0x4874);
         // LOAD checks the record type against 'T' (0x4399/0x43CA, error 0x0C on mismatch)
-        // while BLOAD and BRUN check it against 'B' (0x48CC/0x48F7). So a mounted BASIC file
-        // is 'T' (LOADable) and a mounted .vz machine-code file is 'B' (BRUN/BLOADable).
+        // while BLOAD and BRUN check it against 'B' (0x48CC/0x48F7). OPEN requires 'D' for
+        // data files (0x4646: error 0x0C on mismatch), which is what IN# 8 then reads. So a
+        // mounted BASIC file is 'T' (LOADable), a .vz machine-code file is 'B' (BRUN/BLOADable)
+        // and a .txt data file is 'D' (OPEN/IN# readable).
         private const byte TypeBasic = 0x54;           // 'T' directory record type
         private const byte TypeBinary = 0x42;          // 'B' directory record type
+        private const byte TypeData = 0x44;            // 'D' directory record type
         private const byte DirSeparator = 0x3A;        // ':'
 
         // Physical order of logical sectors around the disk. Mirrors Disk.standardSectorOrder,
@@ -60,28 +65,33 @@ namespace VzEmulator
         {
             public string FileName;         // host file name, with .vz
             public string DosName;          // 8-character CP-DOS directory name
-            public byte[] Payload;          // program bytes (after the 24-byte header)
-            public byte FileType;          // VzConstants.FileTypeBasic (0xF0) or FileTypeMC (0xF1)
+            public byte[] Payload;          // program bytes (after the 24-byte header), or raw bytes for .txt
+            public bool IsText;             // true for *.txt data files ('D' records), false for *.vz
+            public byte FileType;           // VzConstants.FileTypeBasic (0xF0) or FileTypeMC (0xF1); unused when IsText
             public ushort StartAddr;
             public ushort EndAddr;
         }
 
         /// <summary>
-        /// Builds the image from every valid *.vz in the folder. Invalid, oversize and
-        /// over-capacity files are reported in Skipped with a reason; this only throws on
-        /// folder-level problems (missing directory).
+        /// Builds the image from every valid *.vz and *.txt file in the folder. Invalid,
+        /// oversize and over-capacity files are reported in Skipped with a reason; this only
+        /// throws on folder-level problems (missing directory).
         /// </summary>
         public static FolderDiskMount Build(string folderPath)
         {
             var mount = new FolderDiskMount();
-            var files = Directory.GetFiles(folderPath, "*.vz");
+            var vzFiles = Directory.GetFiles(folderPath, "*.vz");
+            var txtFiles = Directory.GetFiles(folderPath, "*.txt");
+            var files = vzFiles.Concat(txtFiles).ToArray();
 
-            // Pass 1: validate and name.
+            // Pass 1: validate and name. *.vz and *.txt share one 8-character namespace.
             var entries = new List<VzEntry>();
             var usedNames = new List<string>();
             foreach (var path in files)
             {
-                var entry = ReadVzFile(path, mount.Skipped);
+                var entry = Path.GetExtension(path).Equals(".vz", StringComparison.OrdinalIgnoreCase)
+                    ? ReadVzFile(path, mount.Skipped)
+                    : ReadTxtFile(path, mount.Skipped);
                 if (entry == null) continue;                 // reason already recorded
                 if (!TryMakeDosName(Path.GetFileNameWithoutExtension(entry.FileName), usedNames, out string dosName))
                 {
@@ -210,6 +220,38 @@ namespace VzEmulator
         }
 
         /// <summary>
+        /// Reads a *.txt data file: the whole file becomes the payload ('D' record, read by
+        /// the ROM's OPEN/IN# path). A CRLF text file reads back through IN# one character
+        /// at a time and stops cleanly at each CR. Lowercase is folded to uppercase here:
+        /// the VZ character set has no lowercase glyphs — font cells 0x60-0x7F are a copy of
+        /// the 0x20-0x3F punctuation and digits — so a lowercase byte read through IN# would
+        /// display as the wrong symbol ('e' 0x65 renders as '%', 'l' 0x6C as ','), exactly as
+        /// it would on real hardware. Folding at mount time is the only way the text is
+        /// displayable; non-ASCII bytes are left alone (they render as semigraphics, as on VZ).
+        /// </summary>
+        private static VzEntry ReadTxtFile(string path, List<string> skipped)
+        {
+            string name = Path.GetFileName(path);
+            byte[] raw;
+            try { raw = File.ReadAllBytes(path); }
+            catch (Exception ex) { skipped.Add($"{name}: {ex.Message}"); return null; }
+
+            if (raw.Length == 0) { skipped.Add($"{name}: empty data file"); return null; }
+
+            for (int i = 0; i < raw.Length; i++)
+                if (raw[i] >= (byte)'a' && raw[i] <= (byte)'z') raw[i] -= 32;
+
+            return new VzEntry
+            {
+                FileName = name,
+                Payload = raw,
+                IsText = true,
+                StartAddr = 0,
+                EndAddr = 0
+            };
+        }
+
+        /// <summary>
         /// Writes one 16-byte directory record for entry <paramref name="index"/>.
         /// Unused directory slots stay 0x00, which the finder reads as end-of-directory.
         /// </summary>
@@ -218,7 +260,8 @@ namespace VzEmulator
             int sector = index / DirectoryRecordsPerSector;
             int slot = index % DirectoryRecordsPerSector;
             int offset = LogicalSectorOffset(0, sector) + DataStartInRecord + slot * 16;
-            image[offset + 0] = entry.FileType == VzConstants.FileTypeMC ? TypeBinary : TypeBasic;
+            image[offset + 0] = entry.IsText ? TypeData
+                : entry.FileType == VzConstants.FileTypeMC ? TypeBinary : TypeBasic;
             image[offset + 1] = DirSeparator;
             char[] name = entry.DosName.PadRight(8).ToCharArray();
             for (int k = 0; k < 8; k++) image[offset + 2 + k] = (byte)name[k];

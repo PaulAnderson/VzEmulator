@@ -185,7 +185,7 @@
             this.mountFolderAsDiskToolStripMenuItem.Name = "mountFolderAsDiskToolStripMenuItem";
             this.mountFolderAsDiskToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
             this.mountFolderAsDiskToolStripMenuItem.Text = "Mount Folder as Disk...";
-            this.mountFolderAsDiskToolStripMenuItem.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz files in a folder and mount it in the current drive";
+            this.mountFolderAsDiskToolStripMenuItem.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz and .txt files in a folder and mount it in the current drive";
             this.mountFolderAsDiskToolStripMenuItem.Click += new System.EventHandler(this.mountFolderAsDiskToolStripMenuItem_Click);
             //
             // reformatDiskSectorsToolStripMenuItem

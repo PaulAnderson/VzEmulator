@@ -223,7 +223,7 @@ namespace VzEmulator
             if (fbd.ShowDialog(this) != DialogResult.OK) return;
 
             var mount = Presenter.MountFolderAsDisk(fbd.SelectedPath);
-            toolStripStatusLabel1.Text = $"Mounted {mount.Mounted.Count} .vz file(s) from {fbd.SelectedPath} as a disk image";
+            toolStripStatusLabel1.Text = $"Mounted {mount.Mounted.Count} file(s) from {fbd.SelectedPath} as a disk image";
             var summary = $"{mount.Mounted.Count} file(s) mounted.";
             if (mount.Skipped.Count > 0)
                 summary += "\n\nNot mounted:\n" + string.Join("\n", mount.Skipped);

@@ -166,7 +166,7 @@
             this.toolStripButton6.Name = "toolStripButton6";
             this.toolStripButton6.Size = new System.Drawing.Size(101, 29);
             this.toolStripButton6.Text = "Mount as disk";
-            this.toolStripButton6.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz files in this folder and mount it in the current drive";
+            this.toolStripButton6.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz and .txt files in this folder and mount it in the current drive";
             this.toolStripButton6.Click += new System.EventHandler(this.toolStripButton6_Click);
             // 
             // toolStripButton4
