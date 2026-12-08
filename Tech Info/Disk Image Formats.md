@@ -129,7 +129,7 @@ Each directory record:
 
 | Offset | Meaning |
 |---|---|
-| 0 | type: `'T'` (0x54) = BASIC file record, `'B'` (0x42) = binary/memory-block record, `0x00` = end of directory, `0x01` = skip marker (written over a record when the disk fills) |
+| 0 | type: `'T'` (0x54) = BASIC file record, `'B'` (0x42) = binary/memory-block record, `'D'` (0x44) = data file record, `0x00` = end of directory, `0x01` = skip marker (written over a record when the disk fills) |
 | 1 | `':'` (0x3A) |
 | 2–9 | file name, 8 characters, space-padded |
 | 10 | start track |
@@ -143,8 +143,16 @@ caller. The caller stores the record type it *expects* at IY+09 (the record type
 disk lands at IY+0A) and L43CA compares the two, error 0x0C on mismatch — and what it expects
 depends on the command: LOAD stores `0x54` (ROM 0x4399), BLOAD `0x42` (0x48CC) and BRUN `0x42`
 (0x48F7). The ROM's own writers match: SAVE writes `'T'` records (0x4469) and BSAVE writes
-`'B'` records (0x4874). So for a mounted folder, FolderDiskBuilder derives the record type from
-the `.vz` header: `fileType 0xF0` (BASIC) → `'T'`, `fileType 0xF1` (machine code) → `'B'`.
+`'B'` records (0x4874). OPEN is the reader for data files: it finds the record via the finder
+and requires type `'D'` (0x4646, error 0x0C otherwise); `IN# 8` then reads the file one
+character at a time from the chained sectors — 126 payload bytes per sector, chain pointer at
++126/+127, EOF when that pair is `00 00` (the read returns 0x7F/DEL), each `IN# 8` call capped
+at 199 characters and stopping early at a CR (0x0D). So for a mounted folder,
+FolderDiskBuilder derives the record type from the file kind: `.vz` `fileType 0xF0` (BASIC) →
+`'T'`, `.vz` `fileType 0xF1` (machine code) → `'B'`, `.txt` → `'D'` (lowercase folded to
+uppercase at mount time — the VZ character set has no lowercase glyphs, font cells 0x60-0x7F
+being a copy of 0x20-0x3F, so a lowercase byte read via `IN#` renders as the wrong symbol;
+a CRLF text file stops cleanly at each CR when read through `IN#`).
 Consequence on real ROM behaviour: `LOAD "name"` works on the 'T' records; the mounted machine-
 code files need `BRUN` (or `BLOAD`) — a plain `LOAD` on a 'B' record returns error 0x0C.
 The address pair is written by SAVE from the BASIC start/end pointers; the emulator's directory
