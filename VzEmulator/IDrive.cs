@@ -10,6 +10,7 @@ namespace VzEmulator
         IMemoryAccessor Disk0 { get; }
         IMemoryAccessor Disk1 { get; }
         void LoadDiskImage(string fileName);
+        void LoadDiskImage(byte[] contents);
         void LoadFluxImage(ScpImage image);
         void SaveDiskImage(string fileName, bool reFormat = false);
         void AttachDriveWatcher(IDriveWatcher watcher);

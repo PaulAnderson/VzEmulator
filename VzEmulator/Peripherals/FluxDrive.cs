@@ -315,6 +315,12 @@ namespace VzEmulator.Peripherals
         {
             LoadFluxImage(new ScpImage(File.ReadAllBytes(fileName)));
         }
+        public void LoadDiskImage(byte[] contents)
+        {
+            //A sector-level image mounted as a folder disk has no flux counterpart;
+            //the presenter swaps in the sector drive before mounting.
+            throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
+        }
 
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {

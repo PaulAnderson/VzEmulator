@@ -33,6 +33,7 @@
             this.fileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.mountFolderAsDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.reformatDiskSectorsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -144,6 +145,7 @@
             this.fileToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.openDiskImageToolStripMenuItem,
             this.saveDiskImageToolStripMenuItem,
+            this.mountFolderAsDiskToolStripMenuItem,
             this.reformatDiskSectorsToolStripMenuItem,
             this.convertDiskImageToolStripMenuItem,
             this.convertDiskImagePartialToolStripMenuItem,
@@ -177,7 +179,15 @@
             this.saveDiskImageToolStripMenuItem.Text = "Save Disk Image";
             this.saveDiskImageToolStripMenuItem.ToolTipText = "Save the current drive content to a disk image file";
             this.saveDiskImageToolStripMenuItem.Click += new System.EventHandler(this.saveDiskImageToolStripMenuItem_Click);
-            // 
+            //
+            // mountFolderAsDiskToolStripMenuItem
+            //
+            this.mountFolderAsDiskToolStripMenuItem.Name = "mountFolderAsDiskToolStripMenuItem";
+            this.mountFolderAsDiskToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.mountFolderAsDiskToolStripMenuItem.Text = "Mount Folder as Disk...";
+            this.mountFolderAsDiskToolStripMenuItem.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz files in a folder and mount it in the current drive";
+            this.mountFolderAsDiskToolStripMenuItem.Click += new System.EventHandler(this.mountFolderAsDiskToolStripMenuItem_Click);
+            //
             // reformatDiskSectorsToolStripMenuItem
             // 
             this.reformatDiskSectorsToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
@@ -928,6 +938,7 @@
         private System.Windows.Forms.ToolStripMenuItem debugToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem mountFolderAsDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openvzFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveBasicProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveMachinecodeProgramToolStripMenuItem;

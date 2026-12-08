@@ -43,6 +43,7 @@
             this.toolStripButton2 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton4 = new System.Windows.Forms.ToolStripButton();
             this.toolStripButton5 = new System.Windows.Forms.ToolStripButton();
+            this.toolStripButton6 = new System.Windows.Forms.ToolStripButton();
             this.toolStrip1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.splitContainer1)).BeginInit();
             this.splitContainer1.Panel1.SuspendLayout();
@@ -57,6 +58,7 @@
             this.toolStripButton3,
             this.toolStripButton1,
             this.toolStripButton2,
+            this.toolStripButton6,
             this.toolStripButton4,
             this.toolStripSeparator1,
             this.toolStripButton5});
@@ -157,6 +159,15 @@
             this.toolStripButton2.Size = new System.Drawing.Size(254, 29);
             this.toolStripButton2.Text = "Open New in main window";
             this.toolStripButton2.Click += new System.EventHandler(this.toolStripButton2_Click);
+            //
+            // toolStripButton6
+            //
+            this.toolStripButton6.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.toolStripButton6.Name = "toolStripButton6";
+            this.toolStripButton6.Size = new System.Drawing.Size(101, 29);
+            this.toolStripButton6.Text = "Mount as disk";
+            this.toolStripButton6.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz files in this folder and mount it in the current drive";
+            this.toolStripButton6.Click += new System.EventHandler(this.toolStripButton6_Click);
             // 
             // toolStripButton4
             // 
@@ -208,6 +219,7 @@
         private System.Windows.Forms.ImageList imageList1;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator1;
         private System.Windows.Forms.ToolStripButton toolStripButton5;
+        private System.Windows.Forms.ToolStripButton toolStripButton6;
         private System.Windows.Forms.ColumnHeader FileName;
         private System.Windows.Forms.ColumnHeader Details;
     }

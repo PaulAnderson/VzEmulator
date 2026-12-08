@@ -83,7 +83,113 @@ branches on the `.scp` magic bytes instead).
 
 ---
 
-## 3. The `.scp` file
+## 3. The CP-M-DOS layout inside a `.dsk`
+
+What the VZ DOS ROM expects to find on a formatted floppy. Confirmed against `Disk1.dsk` (files
+on it), `SavedFiles\blank2.dsk` (blank, hardware capture), and the ROM disassembly
+(`VzDisasm\bin\Debug\vzdos-doc.lst`: DIR at 0x4906, file finder at L5913, allocator at L58BF,
+sector writer at L59A1, LOAD chain loop at 0x43F3). The ROM does *all* file I/O by scanning the
+track for `FE` markers, so gap lengths and record order are tolerated — but the semantics below
+are not negotiable, and the builder in `FolderDiskBuilder.cs` reproduces them exactly.
+
+### Sector record framing: two forms in circulation
+
+The IDAM is the same in both: `FE E7 18 C3`, track, sector, `(track + sector) & 0xFF`, preceded
+by GAP1 (6 × `0x80`, then `0x00`). What differs is the tail.
+
+**ROM-writer form** — what `Disk1.dsk` holds. Each record is a uniform 154 bytes with **no data
+checksum field**, because the writer emits exactly 140 bytes per record (ROM L59A1 loads
+`B = 0x8C`): 128 data + 12 gap tail (7 × `0x80`, `0x00`, `C3 18 E7 FE`). Data starts at `FE + 19`.
+
+**App-writer form** — what `Disk.WriteSectors` (`Disk.cs:100`), the disk editor, and
+`FolderDiskBuilder` write. The VZ300 Technical Manual's shape: GAP2 of 5 × `0x80`, `0x00`,
+`C3 18 E7 FE`, then 128 data bytes, then a **2-byte little-endian data checksum** (sum of the
+data bytes). The record is still 154 bytes, but data starts at `FE + 17`.
+
+`FolderDiskBuilder` writes the app-writer form on purpose. The emulator's own loader reads an
+image through `FindSoftSectors()` **strictly** (`Disk.LoadDiskImage`, `Disk.cs:152`), and the
+strict path demands a checksum field: without one, every sector fails the data-checksum test
+(`Disk.cs:247`) and the mount dies on the first sector lookup. A folder mount must survive
+`LoadDiskImage`, so the checksum form is not optional. `blank2.dsk` (real hardware, variable
+gaps, GAP2 of 10, data at `FE + 17`) shows the ROM's scan tolerates both shapes, and the
+checksum the app form adds is one the ROM can only accept — the ROM-writer form's missing
+checksum field is the reason `Disk1.dsk` does not load through the strict path.
+
+### Track 0: directory and allocation bitmap
+
+Track 0 never appears in the allocator's scan, so it is permanently reserved — the directory and
+the bitmap share it between them:
+
+- **Sectors 0–14**: directory. Eight 16-byte records per sector, up to 120 slots, read in
+  physical sector order per the scan.
+- **Sector 15**: the allocation bitmap (below).
+- All other tracks are file data.
+
+Each directory record:
+
+| Offset | Meaning |
+|---|---|
+| 0 | type: `'T'` (0x54) = BASIC file record, `'B'` (0x42) = binary/memory-block record, `0x00` = end of directory, `0x01` = skip marker (written over a record when the disk fills) |
+| 1 | `':'` (0x3A) |
+| 2–9 | file name, 8 characters, space-padded |
+| 10 | start track |
+| 11 | start sector |
+| 12–13 | start address, little-endian |
+| 14–15 | end address, little-endian |
+
+The finder (L5913) scans records in order: type `0x00` ends the scan, type `0x01` is skipped,
+otherwise it compares the name and returns the record's pointer fields (track, sector) to the
+caller. The caller stores the record type it *expects* at IY+09 (the record type read back from
+disk lands at IY+0A) and L43CA compares the two, error 0x0C on mismatch — and what it expects
+depends on the command: LOAD stores `0x54` (ROM 0x4399), BLOAD `0x42` (0x48CC) and BRUN `0x42`
+(0x48F7). The ROM's own writers match: SAVE writes `'T'` records (0x4469) and BSAVE writes
+`'B'` records (0x4874). So for a mounted folder, FolderDiskBuilder derives the record type from
+the `.vz` header: `fileType 0xF0` (BASIC) → `'T'`, `fileType 0xF1` (machine code) → `'B'`.
+Consequence on real ROM behaviour: `LOAD "name"` works on the 'T' records; the mounted machine-
+code files need `BRUN` (or `BLOAD`) — a plain `LOAD` on a 'B' record returns error 0x0C.
+The address pair is written by SAVE from the BASIC start/end pointers; the emulator's directory
+listing reads the name field only, so for a mounted folder the address pair just has to
+round-trip the `.vz` file's `startaddr`.
+
+### The allocation bitmap
+
+Track 0, sector 15: **80 meaningful bytes**, rest zero. The allocator (L58BF) walks the bitmap in
+2-byte groups where **group *g* is track *g* + 1** — bytes 0–1 describe track 1, bytes 78–79
+track 40 — and within a group the **first byte's bit *b* is sector *b*, the second byte's bit *b*
+is sector *b* + 8** (the RRC scan at L58CE tests 8 bits of each byte in turn). Allocation is
+first-fit from sector 0 of track 1 upward; disk full surfaces as A = 0x07.
+
+The critical consequence: **every SAVE re-initialises the in-RAM bitmap from the on-disk copy** of
+this sector (L58B region: reads track 0 sector 15, `LDIR`s 0x50 = 80 bytes into the bitmap at
+IY+34). The on-disk bitmap is authoritative for free space. Anything the builder places on disk
+must have its bits set in this sector, or the machine's next SAVE will happily hand out sectors
+that are already in use.
+
+Evidence: `Disk1.dsk`'s bitmap starts `01 00 00 ...` — group 0 (track 1), bit 0 (sector 0) used,
+which is where `HELLO`'s single-sector file lives.
+
+### Data sectors and chain pointers
+
+Each of the 128 data bytes of a data sector holds 126 payload bytes plus a **chain pointer**:
+byte 126 = next track, byte 127 = next sector. `00 00` ends the file. The payload area is
+zero-padded (the `HELLO` data area contains 100 leading zeros and no `0x7E` bytes — the padding
+is 0x00, not 0x7E).
+
+LOAD (0x43F3–0x4430) reads the sector into its buffer, copies the 126-byte payload to the RAM
+destination, loads the two pointer bytes, and loops while the pointer is nonzero. So a mounted
+file is written payload-first, chained sector by sector from the directory's start position, with
+the last sector's pointer set to `00 00`.
+
+### How this was checked
+
+The layout facts come from the disassembly and were verified against the two reference images by
+a scratch console probe (`C:\Users\PaulR\scratch\vz-folder-disk-probe`, geometry-agnostic IDAM
+scan plus track-0 dumps). The record framing above is `Disk1.dsk`'s own; the interleaved physical
+order was confirmed by walking every record on Disk1 track 1.
+
+---
+
+## 4. The `.scp` file
 
 SuperCard Pro flux image, "SuperCard Pro Image File Specification" v2.5 (`ScpImage.cs:10`).
 **The header and the table are little-endian; the flux values themselves are big-endian.** That
@@ -129,7 +235,7 @@ others characterise weak bits, which this drive has no way to act on.
 
 ---
 
-## 4. The grid both sides meet on
+## 5. The grid both sides meet on
 
 The decode and the writer share one coordinate system, which is what makes a round trip exact:
 
@@ -146,7 +252,7 @@ The decode and the writer share one coordinate system, which is what makes a rou
 
 ---
 
-## 5. Why the conversion fails one way
+## 6. Why the conversion fails one way
 
 `.scp` → `.dsk` is only faithful when the capture's decisions fit the `.dsk`'s fixed shape. The
 check is `DiskConverter.Layout` (`Peripherals\DiskConverter.cs`), and the expectation is not
@@ -171,7 +277,7 @@ drive left.
 
 ---
 
-## 6. Round trip
+## 7. Round trip
 
 `.dsk` → `.scp` → `.dsk` through this code returns the same 640 sectors and the same data, because
 the writer and the reader share the grid above. What does not survive is anything the `.dsk`
@@ -181,7 +287,7 @@ point of the pair: it makes the loss visible rather than silent.
 
 ---
 
-## 7. Where each is implemented
+## 8. Where each is implemented
 
 | | |
 |---|---|
@@ -193,6 +299,7 @@ point of the pair: it makes the loss visible rather than silent.
 | Cells → flux | `DiskConverter.FluxOfTrack`, `DiskConverter.cs:340` |
 | Whole `.scp` → `.dsk` | `DiskConverter.WriteDiskImage` (`:258`), analysis `Analyse` (`:50`) |
 | Whole `.dsk` → `.scp` | `DiskConverter.WriteFluxImage` (`:277`) |
+| Folder of `.vz` → `.dsk` bytes | `FolderDiskBuilder.BuildImage`, `FolderDiskBuilder.cs` |
 | Menu entry points | `frmMain.cs` `ConvertDiskImage`, `ConvertDiskImagePartial`; layout from the Debug menu via `ShowDiskLayout` |
 
 ### How this was checked

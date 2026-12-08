@@ -401,6 +401,20 @@ namespace VzEmulator
             
         }
 
+        private void toolStripButton6_Click(object sender, EventArgs e)
+        {
+            if (MainMachineInstance == null)
+            {
+                MessageBox.Show(this, "No machine instance is attached to this folder view.", "Mount as disk");
+                return;
+            }
+            var mount = MainMachineInstance.MountFolderAsDisk(SelectedPath);
+            var summary = $"{mount.Mounted.Count} file(s) mounted as a disk image.";
+            if (mount.Skipped.Count > 0)
+                summary += "\n\nNot mounted:\n" + string.Join("\n", mount.Skipped);
+            MessageBox.Show(this, summary, "Mount as disk");
+        }
+
         private void toolStripButton5_Click(object sender, EventArgs e)
         {
             if ((int)listView1.View==4)

@@ -304,6 +304,17 @@ namespace VzEmulator
             }
         }
 
+        //F10: mount a folder of .vz files as a CP-M-DOS disk. The folder is synthesised
+        //into a complete sector image and mounted the same way LoadDiskImage mounts a .dsk,
+        //swapping in the sector drive if the machine is on flux drives.
+        public FolderDiskMount MountFolderAsDisk(string folderPath)
+        {
+            var mount = FolderDiskBuilder.Build(folderPath);
+            _machine.UseFluxDrives(false);
+            _machine.Drive.LoadDiskImage(mount.Image);
+            return mount;
+        }
+
         //Convert a flux capture to a disk image, or a disk image to a flux capture, without
         //running the machine. The summary is returned so the caller can say what happened.
         //The layout is shown whatever the result, and the bytes that did not decode are shown

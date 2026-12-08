@@ -85,6 +85,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
+    <Compile Include="FolderDiskBuilder.cs" />
     <Compile Include="Controls\OverlayPanel.cs">
       <SubType>Component</SubType>
     </Compile>

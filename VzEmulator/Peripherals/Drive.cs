@@ -362,6 +362,10 @@ namespace VzEmulator.Peripherals
         {
             diskContent[activeDrive].LoadDiskImage(fileName);
         }
+        public void LoadDiskImage(byte[] contents)
+        {
+            diskContent[activeDrive].LoadDiskImage(contents);
+        }
 
         public void LoadFluxImage(ScpImage image)
         {

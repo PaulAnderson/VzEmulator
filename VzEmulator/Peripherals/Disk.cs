@@ -131,7 +131,11 @@ namespace VzEmulator.Peripherals
 
         public void LoadDiskImage(string fileName)
         {
-            var fileContents = File.ReadAllBytes(fileName);
+            LoadDiskImage(File.ReadAllBytes(fileName));
+            this.fileName = fileName;
+        }
+        public void LoadDiskImage(byte[] fileContents)
+        {
             if (fileContents.Length>Size)
             {
                 //todo handle unknown disk format
@@ -143,7 +147,6 @@ namespace VzEmulator.Peripherals
                 contents = new Byte[Size];
                 fileContents.CopyTo(contents, 0);
             }
-            this.fileName = fileName;
 
             //Check format
             var sectors = FindSoftSectors();

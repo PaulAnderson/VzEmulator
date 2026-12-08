@@ -217,6 +217,19 @@ namespace VzEmulator
             }
         }
 
+        private void mountFolderAsDiskToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var fbd = new FolderBrowserDialog();
+            if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+            var mount = Presenter.MountFolderAsDisk(fbd.SelectedPath);
+            toolStripStatusLabel1.Text = $"Mounted {mount.Mounted.Count} .vz file(s) from {fbd.SelectedPath} as a disk image";
+            var summary = $"{mount.Mounted.Count} file(s) mounted.";
+            if (mount.Skipped.Count > 0)
+                summary += "\n\nNot mounted:\n" + string.Join("\n", mount.Skipped);
+            MessageBox.Show(this, summary, "Mount Folder as Disk");
+        }
+
         private void reformatDiskSectorsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             //convert disk to standard track length, write sector data with regenerated headers
@@ -564,7 +577,7 @@ namespace VzEmulator
             //User can browse to a folder, and preview all support files in that folder
             //Option to create thumbnails?
             //.vz files, .wav files?, disk images, rom files, memory images
-            //todo virtual disk support - mount folder of .vz as disk image
+            //done - F10: folder of .vz mounts as a disk via "Mount Folder as Disk..." (File menu) or the Mount as disk button in frmFolderView
 
             //Im thinking 2 panes - folder browse, and selected folder view, with a thumbnail and info for each file in a repeating tile
             //Filename, size, date, type (MC/Basic/Other), thumbnail, preview button, open button
