@@ -22,7 +22,7 @@ namespace VzEmulator.Peripherals
         public const int TrackHeaderLength = 4;       // "TRK" + track number byte
         public const int RevDescriptorStart = 0x04;
         public const int RevDescriptorLength = 12;
-        public const int RevDescriptorsMax = 5;
+        public const int RevDescriptorsMax = 8;
         public const int FluxValueLength = 2;
         public const int SpacerUnits = 65536;         // a flux value of 0 continues the previous interval
         public const int FooterLength = 48;
@@ -55,6 +55,7 @@ namespace VzEmulator.Peripherals
             public int indexTimeUnits;                // declared length of one revolution
             public int fluxCount;                     // raw values in the file, before spacer folding
             public int[] fluxValues;                  // spacer-folded intervals, in resolution units
+            public List<int[]> revolutionValues;      // one entry per revolution that holds flux; the first is fluxValues
         }
 
         public static bool IsScpFormat(byte[] fileContents)
@@ -121,7 +122,7 @@ namespace VzEmulator.Peripherals
                 int side = position % 2;
                 if (twoSidesCaptured && side != PrimarySide)
                     SidesPresent = 2;
-                ParseTrack(fileContents, offset, position, position / 2, side, found);
+                ParseTrack(fileContents, offset, position, position / 2, side, RevolutionsPerTrack, found);
             }
             Captures = found;
             PositionsPresent = found.Count();
@@ -151,7 +152,7 @@ namespace VzEmulator.Peripherals
             return sum;
         }
 
-        private void ParseTrack(byte[] fileContents, int offset, int position, int track, int side, List<TrackCapture> found)
+        private void ParseTrack(byte[] fileContents, int offset, int position, int track, int side, int revolutions, List<TrackCapture> found)
         {
             if (offset + TrackHeaderLength > fileContents.Length)
                 return;
@@ -162,31 +163,53 @@ namespace VzEmulator.Peripherals
             if (descriptor + RevDescriptorLength > fileContents.Length)
                 return;
 
-            int indexTime = ReadInt32LE(fileContents, descriptor);
-            int fluxCount = ReadInt32LE(fileContents, descriptor + 4);
-            int dataOffset = ReadInt32LE(fileContents, descriptor + 8);
-
-            //Revolution 0 only. The other revolutions of the same band characterise weak bits,
-            //which this drive has no way to act on.
-            int fluxStart = offset + dataOffset;
-            if (dataOffset == 0)
-                fluxStart = descriptor + RevDescriptorsMax * RevDescriptorLength;
-            if (fluxStart + fluxCount * FluxValueLength > fileContents.Length)
-                return;
-
-            var values = new List<int>();
-            long pending = 0;
-            for (int i = 0; i < fluxCount; i++)
+            //Every revolution of the band, each at its own descriptor. The passes are repeats of
+            //the same track, so a sector whose data failed the checksum on one pass can read
+            //from another; a decoder that saw only the first pass would drop what the later
+            //passes hold.
+            var revolutionValues = new List<int[]>();
+            int[] firstRevolution = new int[0];
+            int indexTime = 0;
+            int fluxCount = 0;
+            for (int rev = 0; rev < revolutions & rev < RevDescriptorsMax; rev++)
             {
-                int at = fluxStart + i * FluxValueLength;
-                int raw = (fileContents[at] << 8) | fileContents[at + 1];
-                if (raw == 0)
+                var revDescriptor = descriptor + rev * RevDescriptorLength;
+                if (revDescriptor + RevDescriptorLength > fileContents.Length)
+                    break;
+                int revFluxCount = ReadInt32LE(fileContents, revDescriptor + 4);
+                int dataOffset = ReadInt32LE(fileContents, revDescriptor + 8);
+                if (rev == 0)
                 {
-                    pending += SpacerUnits;
-                    continue;
+                    indexTime = ReadInt32LE(fileContents, revDescriptor);
+                    fluxCount = revFluxCount;
                 }
-                values.Add((int)(raw + pending));
-                pending = 0;
+                if (revFluxCount <= 0)
+                    continue;
+
+                int fluxStart = offset + dataOffset;
+                if (dataOffset == 0)
+                    fluxStart = descriptor + RevDescriptorsMax * RevDescriptorLength;
+                if (fluxStart + revFluxCount * FluxValueLength > fileContents.Length)
+                    continue;
+
+                var values = new List<int>();
+                long pending = 0;
+                for (int i = 0; i < revFluxCount; i++)
+                {
+                    int at = fluxStart + i * FluxValueLength;
+                    int raw = (fileContents[at] << 8) | fileContents[at + 1];
+                    if (raw == 0)
+                    {
+                        pending += SpacerUnits;
+                        continue;
+                    }
+                    values.Add((int)(raw + pending));
+                    pending = 0;
+                }
+
+                if (rev == 0)
+                    firstRevolution = values.ToArray();
+                revolutionValues.Add(values.ToArray());
             }
 
             found.Add(new TrackCapture
@@ -197,7 +220,8 @@ namespace VzEmulator.Peripherals
                 side = side,
                 indexTimeUnits = indexTime,
                 fluxCount = fluxCount,
-                fluxValues = values.ToArray()
+                fluxValues = firstRevolution,
+                revolutionValues = revolutionValues
             });
         }
 

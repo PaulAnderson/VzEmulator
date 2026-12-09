@@ -22,7 +22,14 @@ namespace VzEmulator.Peripherals
         //GAP2: 5 bytes of 0x80h, 1 byte of 0x00h, 0xC3,0x18,0xE7,0xFE
         //Data: 128 Bytes
         //Checksum: 2 Bytes
-        Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
+        static readonly Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
+
+        //The interleave a .dsk uses: physical slot k of a track holds the sector numbered here.
+        //A decoder that recovers a sector by its number puts it back in the slot the number names.
+        public static int SlotOfSector(int sectorNo)
+        {
+            return Array.IndexOf(standardSectorOrder, (byte)sectorNo);
+        }
         Byte[] GAP1IDAM = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xFE, 0xE7, 0x18, 0xC3 };
         Byte[] GAP2 = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xC3, 0x18, 0xE7, 0xFE };
 
