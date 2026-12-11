@@ -8,9 +8,9 @@ namespace VzEmulator.Peripherals
     //A .dsk has one place for each of 40 tracks of 16 sectors and nothing between the tracks,
     //so a flux capture can only be converted when every expected sector is found where it
     //belongs and no half-step position holds data. Everything else is reported, not dropped.
-    //The other direction, a .dsk written out as flux, always works: the bytes of a disk image
-    //describe transitions, and the capture written here is a valid one, just not a copy of a
-    //real disk - see Tech Info\Disk Image Formats.md for both formats.
+    //The other direction, a .dsk written out as flux, always works: the encoded bytes are
+    //written back out as the FM transitions a real capture holds, and the capture written here
+    //is a valid one, just not a copy of a real disk - see Tech Info\Disk Image Formats.md.
 
     public struct SectorPlacement
     {
@@ -275,7 +275,8 @@ namespace VzEmulator.Peripherals
         }
 
         //The other direction. A disk image holds encoded bytes, so the flux written here is the
-        //transitions those bytes describe, on the same cell grid FluxDisk decodes back onto.
+        //FM encoding of them - a clock transition in every bit cell and a data transition in the
+        //middle of every 1 bit - in the timing the real captures show.
         public static void WriteFluxImage(string dskFileName, string scpFileName)
         {
             var source = new Disk();
@@ -318,7 +319,7 @@ namespace VzEmulator.Peripherals
             file[8] = (byte)ScpImage.FlagIndexMode; // the capture starts at the index pulse
             file[9] = 0;                          // 16 bit flux values
             file[10] = 1;                         // side 0 only
-            file[11] = 3;                         // resolution byte, (3 + 1) * 25 ns per unit
+            file[11] = 0;                         // resolution byte, (0 + 1) * 25 ns per unit, as the real captures
             //The table holds the offset of each block, so the offsets are walked in the same
             //order the blocks are written in.
             var offset = ScpImage.HeaderLength + tableLength;
@@ -341,37 +342,34 @@ namespace VzEmulator.Peripherals
 
         private static List<int> FluxOfTrack(byte[] image, int trackStart, int trackLength)
         {
-            //A flux transition sits at every set bit, most significant bit first, which is the
-            //cell grid FluxDisk decodes onto. Intervals are whole numbers of resolution units,
-            //so the decode lands on the same cells with no rounding to drift.
-            var unitsPerCell = UnitsPerCell;
+            //FM as the real captures hold it: every bit cell carries a clock transition, and a
+            //1 bit adds a data transition near the middle of its cell. The intervals are whole
+            //numbers of resolution units, so no rounding drifts across the 19840 cells of a
+            //revolution. A band of zeroes was never written to and gets no flux.
+            var hasData = false;
+            for (int at = trackStart; at < trackStart + trackLength && !hasData; at++)
+                hasData = image[at] != 0;
+            if (!hasData)
+                return new List<int>();
+
             var values = new List<int>();
-            var span = 0;
-            var carry = 0;
-            var previousCell = 0;
-            var first = true;
+            var previous = 0L;                   // the index pulse
             for (int cell = 0; cell < FluxDisk.CellsPerTrack; cell++)
             {
-                if ((image[trackStart + cell / 8] & (0x80 >> (cell & 7))) == 0)
-                    continue;
-                var interval = (cell - previousCell) * unitsPerCell;
-                if (first)
+                var cellStart = (long)cell * CellUnits;
+                if ((image[trackStart + cell / 8] & (0x80 >> (cell & 7))) != 0)
                 {
-                    //A transition exactly at the index has no measurable interval. One unit
-                    //still lands inside cell 0, which keeps the decode exact.
-                    interval += 1;
-                    first = false;
+                    //A 1 bit carries its data transition before the clock that closes its cell.
+                    AppendSplit(values, (int)(cellStart + DataLeadUnits - previous));
+                    previous = cellStart + DataLeadUnits;
                 }
-                carry = AppendSplit(values, interval + carry);
-                span += interval;
-                previousCell = cell;
+                AppendSplit(values, (int)((cell + 1) * (long)CellUnits - previous));
+                previous = (cell + 1) * (long)CellUnits;
             }
-            if (values.Count() == 0)
-                return values;
-            //An index-mode capture records the gap back to the index as its last interval.
-            var revolutionUnits = FluxDisk.CellsPerTrack * unitsPerCell;
-            if (span < revolutionUnits)
-                AppendSplit(values, revolutionUnits - span + carry);
+            //The gap back to the index closes the revolution, however long it is. The .dsk model
+            //fills a track with 19840 cells; a real revolution is longer, and the rest of it is
+            //gap, exactly as on a disk that was formatted to a fixed sector count.
+            AppendSplit(values, (int)(RevolutionUnits - previous));
             return values;
         }
 
@@ -407,7 +405,7 @@ namespace VzEmulator.Peripherals
             block[3] = (byte)entry;
             //Only the first revolution is described. The others of a real capture characterise
             //weak bits, which this drive has no way to act on.
-            WriteInt32LE(block, ScpImage.RevDescriptorStart, FluxDisk.CellsPerTrack * UnitsPerCell);
+            WriteInt32LE(block, ScpImage.RevDescriptorStart, RevolutionUnits);
             WriteInt32LE(block, ScpImage.RevDescriptorStart + 4, values.Count());
             WriteInt32LE(block, ScpImage.RevDescriptorStart + 8, ScpImage.TrackHeaderLength + descriptorLength);
             for (int at = 0; at < values.Count(); at++)
@@ -443,7 +441,13 @@ namespace VzEmulator.Peripherals
             return sum;
         }
 
-        private const int UnitsPerCell = 100;   // resolution byte 3 of the header, (3 + 1) * 25 ns
+        //FM timing, taken from the real captures in TestRawDiskImages: 25 ns units, a revolution
+        //of about 8.15 million units (294.5 rpm), and a bit cell of 355 units. The real halves of
+        //a 1 bit are uneven - about 136 and 219 - because the halves of a cell are not equal on
+        //a real disk; the decode windows allow for that. Here the two halves differ by one unit.
+        private const int CellUnits = 355;               // one bit cell, as the captures' clock intervals show
+        private const int DataLeadUnits = 177;           // from the clock to the data transition of a 1 bit
+        private const int RevolutionUnits = 8150000;     // one revolution, 25 ns units, as the captures run
 
         private static string Join(IEnumerable<string> items)
         {

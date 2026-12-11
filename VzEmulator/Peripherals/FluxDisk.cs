@@ -15,11 +15,10 @@ namespace VzEmulator.Peripherals
         //The byte view stays the 40-track .dsk shape: a half-step position is reachable
         //through PositionCells, not through an address, because a .dsk has no slot for it.
         //
-        //A real capture is FM encoded, so the bytes are recovered by finding the sectors
-        //among the flux intervals - see RecoverSectors - and the track image is then built
-        //the way a .dsk stores it. A capture written from a .dsk by DiskConverter.WriteFluxImage
-        //holds the cell grid directly, and when no sectors are found the grid is read back
-        //the way it was written.
+        //A capture is FM encoded, so the bytes are recovered by finding the sectors among the
+        //flux intervals - see RecoverSectors - and the track image is then built the way a .dsk
+        //stores it. A capture written from a .dsk by DiskConverter.WriteFluxImage holds the same
+        //FM encoding, and decodes the way a real one does.
 
         public int Size = 99200;
         public int TrackLength = 2480;
@@ -27,7 +26,6 @@ namespace VzEmulator.Peripherals
         public const int Positions = 80;   // Tracks * 2, half-step positions indexed as ScpImage table entries
         public const int CellsPerTrack = 19840;     // TrackLength * 8, one cell per encoded bit
         public const int MaxSaneRevolutionUnits = 100000000;
-        public const int MaxWrappedPasses = 4;
         public const int SectorSlotLength = 154;    // what one sector occupies in a .dsk: gap, IDAM, gap, data, checksum
 
         //The data window of the FM encoding varies with the radius a track sits at - the clock
@@ -55,7 +53,6 @@ namespace VzEmulator.Peripherals
         public int SidesPresent { get; }
         public bool TwoSidesCaptured { get; }         // the odd table entries are a second head
         public int RevolutionsPerTrack { get; }
-        public bool IndexAtCaptureStart { get; }
         public string SourceFormat { get; }
         public int PositionsCaptured { get; }
 
@@ -85,7 +82,6 @@ namespace VzEmulator.Peripherals
             SidesPresent = image.SidesPresent;
             TwoSidesCaptured = image.TwoSidesCaptured;
             RevolutionsPerTrack = image.RevolutionsPerTrack;
-            IndexAtCaptureStart = image.IndexAtCaptureStart;
             SourceFormat = "SuperCard Pro flux capture";
             var chosenSide = side < 0 ? image.PrimarySide : side;
             foreach (var capture in image.Captures)
@@ -140,11 +136,16 @@ namespace VzEmulator.Peripherals
             if (flux.cells != null)
                 return flux.cells;
 
-            byte[] cells = null;
+            //A band with no recoverable sector reads as zeroes. Flux intervals have no other
+            //layout a track image could come from: the FM encoding is the format, not a
+            //convenience view of one.
+            var cells = new byte[TrackLength];
             if (flux.revolutionValues.Count > 0)
-                cells = RecoverSectors(position, flux);
-            if (cells == null)
-                cells = CellGridDecode(flux);
+            {
+                var recovered = RecoverSectors(position, flux);
+                if (recovered != null)
+                    cells = recovered;
+            }
             positionFlux[position].cells = cells;
             return cells;
         }
@@ -883,43 +884,6 @@ namespace VzEmulator.Peripherals
                 result[i] = ReadByte(bits, start + 8 * i);
             }
             return result;
-        }
-
-        //The cell grid a capture written from a .dsk holds: cell boundaries are exact fractions
-        //of the revolution, so no rounding drifts across 19840 cells.
-        private byte[] CellGridDecode(TrackFlux flux)
-        {
-            var cells = new byte[TrackLength];
-            if (flux.fluxValues.Length == 0 | flux.revolutionUnits <= 0)
-            {
-                return cells;
-            }
-
-            long revUnits = flux.revolutionUnits;
-            //A capture that did not start at the index has the index pulse one revolution-time in.
-            long indexPos = IndexAtCaptureStart ? 0 : revUnits;
-
-            long cursor = 0;
-            int pass = 0;
-            while (cursor < revUnits & pass < MaxWrappedPasses)
-            {
-                foreach (var interval in flux.fluxValues)
-                {
-                    cursor += interval;
-                    if (cursor >= revUnits)
-                        //The index is a reference point, not a magnetic transition.
-                        break;
-                    long relative = (cursor - indexPos) % revUnits;
-                    if (relative < 0)
-                        relative += revUnits;
-                    int cell = (int)(relative * CellsPerTrack / revUnits);
-                    if (cell >= CellsPerTrack)
-                        cell = CellsPerTrack - 1;
-                    cells[cell / 8] |= (byte)(0x80 >> (cell & 7));
-                }
-                pass++;
-            }
-            return cells;
         }
 
         public byte[] PositionCells(int position)
