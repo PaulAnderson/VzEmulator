@@ -14,5 +14,13 @@ namespace VzEmulator
         void LoadFluxImage(ScpImage image);
         void SaveDiskImage(string fileName, bool reFormat = false);
         void AttachDriveWatcher(IDriveWatcher watcher);
+
+        //The live state of the drive, so a watcher can show what the machine is doing now
+        //rather than only what it has just done. These are read from the emulator's threads
+        //and only ever used for display.
+        string CurrentImageFileName { get; }
+        int CurrentHeadTrack { get; }
+        int HeadBytePosition { get; }
+        byte ActiveDriveNumber { get; }
     }
 }

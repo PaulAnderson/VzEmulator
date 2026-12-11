@@ -28,11 +28,23 @@ namespace VzEmulator.Peripherals
         List<byte> writeLog = new List<byte>();
         bool inDosInitRoutine = false;
         bool writeProtect = false;
+        //The sector slot the read head has most recently passed over, so a read is logged
+        //once per sector rather than once per byte.
+        int lastReadSlot = -1;
         Disk[] diskContent = { new Disk(), new Disk() };
         public IMemoryAccessor Disk0 => diskContent[0];
         public IMemoryAccessor Disk1 => diskContent[1];
 
         byte activeDrive;
+
+        //The live state of the drive for watchers to display.
+        public string CurrentImageFileName => diskContent[activeDrive].ImageFileName;
+        public int CurrentHeadTrack => diskCurrentTrack;
+        public int HeadBytePosition => diskLocationOntrack / 8;
+        public byte ActiveDriveNumber => activeDrive;
+
+        //One sector of the .dsk layout: inter-record gap and header, 128 data bytes, checksum.
+        private const int SectorSlotLength = 154;
 
         public Tuple<ushort, ushort> PortRange { get; set; }
 
@@ -123,6 +135,7 @@ namespace VzEmulator.Peripherals
                             diskLocationOntrack++;
                             if (diskLocationOntrack >= (diskContent[activeDrive].TrackLength * 8))
                                 diskLocationOntrack = 0;
+                            NotifySectorRead();
                         }
                     }
                 }
@@ -358,13 +371,46 @@ namespace VzEmulator.Peripherals
             diskCurrentTrack = diskPosition / StepsPerTrack;
         }
 
+        //A read is logged once per sector: while reading, the head walks the track a bit cell
+        //at a time, so crossing into a new sector slot raises one read event for the sector
+        //just passed.
+        private void NotifySectorRead()
+        {
+            int slot = (diskLocationOntrack / 8) / SectorSlotLength;
+            if (slot == lastReadSlot)
+                return;
+            lastReadSlot = slot;
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.DataRead,
+                CurrentTrack = diskCurrentTrack,
+                CurrentSector = Disk.SectorOfSlot(slot),
+                DataLocation = slot * SectorSlotLength,
+                DriveNumber = activeDrive
+            });
+        }
+
         public void LoadDiskImage(string fileName)
         {
             diskContent[activeDrive].LoadDiskImage(fileName);
+            lastReadSlot = -1;
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.MediaChanged,
+                DriveNumber = activeDrive,
+                ImageFileName = diskContent[activeDrive].ImageFileName
+            });
         }
         public void LoadDiskImage(byte[] contents)
         {
             diskContent[activeDrive].LoadDiskImage(contents);
+            lastReadSlot = -1;
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.MediaChanged,
+                DriveNumber = activeDrive,
+                ImageFileName = diskContent[activeDrive].ImageFileName
+            });
         }
 
         public void LoadFluxImage(ScpImage image)
@@ -385,6 +431,7 @@ namespace VzEmulator.Peripherals
         protected void OnTrackUpdated()
         {
             diskLocationOntrack = 0; //Nice to keep the tracks aligned in the DSK file
+            lastReadSlot = -1;
             if (DebugEnabled) Console.WriteLine("Disk Track: {0}", diskCurrentTrack);
 
             OnDriveStatusChangeEvent(new DriveStatusChange

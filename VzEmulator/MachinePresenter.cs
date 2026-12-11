@@ -290,19 +290,17 @@ namespace VzEmulator
             _machine.Drive.SaveDiskImage(fileName, reFormat);
         }
 
+        //The drive currently mounted, so a watcher can show the machine's disk state as it is
+        //now rather than only the events it has raised.
+        public IDrive Drive => _machine.Drive;
+
         public void LoadDiskImage(string fileName)
         {
             var fileContents = File.ReadAllBytes(fileName);
-            if (ScpImage.IsScpFormat(fileContents))
-            {
-                _machine.UseFluxDrives(true);
-                _machine.Drive.LoadFluxImage(new ScpImage(fileContents));
-            }
-            else
-            {
-                _machine.UseFluxDrives(false);
-                _machine.Drive.LoadDiskImage(fileName);
-            }
+            //The drive itself mounts the file, so the name it reports and the media-changed
+            //event it raises come from one path whatever kind of image this is.
+            _machine.UseFluxDrives(ScpImage.IsScpFormat(fileContents));
+            _machine.Drive.LoadDiskImage(fileName);
         }
 
         //F10: mount a folder of .vz files as a CP-M-DOS disk. The folder is synthesised

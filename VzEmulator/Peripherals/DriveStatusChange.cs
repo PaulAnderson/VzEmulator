@@ -13,6 +13,7 @@ namespace VzEmulator.Peripherals
         DataRead,
         WriteProtectRead,
         ActiveDriveChanged,
+        MediaChanged,
     }
 
     public class DriveStatusChange
@@ -24,5 +25,6 @@ namespace VzEmulator.Peripherals
         public byte[] bytesWritten { get; set; }
         public byte[] bytesRead { get; set; }
         public int DataLocation { get; set; }
+        public string ImageFileName { get; set; }
     }
 }

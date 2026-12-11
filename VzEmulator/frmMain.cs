@@ -508,6 +508,7 @@ namespace VzEmulator
         private void diskStatusToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var frm = new frmDriveWatcher();
+            frm.Presenter = Presenter;
             Presenter.AttachDriveWatcher(frm);
             frm.Show();
         }

@@ -30,6 +30,19 @@ namespace VzEmulator.Peripherals
         {
             return Array.IndexOf(standardSectorOrder, (byte)sectorNo);
         }
+
+        //The other direction: the sector number a physical slot holds. Sectors repeat past the
+        //end of the list, so the slot is taken modulo the number of sectors per track.
+        public static int SectorOfSlot(int slot)
+        {
+            return standardSectorOrder[slot % SectorsPerTrack];
+        }
+
+        //The name of the image file this disk was loaded from, when it came from one.
+        public string ImageFileName
+        {
+            get { return fileName; }
+        }
         Byte[] GAP1IDAM = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xFE, 0xE7, 0x18, 0xC3 };
         Byte[] GAP2 = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xC3, 0x18, 0xE7, 0xFE };
 
@@ -143,6 +156,9 @@ namespace VzEmulator.Peripherals
         }
         public void LoadDiskImage(byte[] fileContents)
         {
+            //An image that did not come from a file - a synthesised folder disk, say - has
+            //no name to report, so any previous one is dropped.
+            fileName = null;
             if (fileContents.Length>Size)
             {
                 //todo handle unknown disk format
