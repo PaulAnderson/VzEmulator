@@ -37,6 +37,7 @@
             this.reformatDiskSectorsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.extractVzProgramsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openvzFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveBasicProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -149,6 +150,7 @@
             this.reformatDiskSectorsToolStripMenuItem,
             this.convertDiskImageToolStripMenuItem,
             this.convertDiskImagePartialToolStripMenuItem,
+            this.extractVzProgramsToolStripMenuItem,
             this.openvzFileToolStripMenuItem,
             this.saveBasicProgramToolStripMenuItem,
             this.saveMachinecodeProgramToolStripMenuItem,
@@ -216,8 +218,17 @@
             this.convertDiskImagePartialToolStripMenuItem.ToolTipText = "Same conversion, for a capture that is not a complete disk: the sectors that were found are written and what was dropped is listed.";
             this.convertDiskImagePartialToolStripMenuItem.Click += new System.EventHandler(this.convertDiskImagePartialToolStripMenuItem_Click);
             //
+            // extractVzProgramsToolStripMenuItem
+            //
+            this.extractVzProgramsToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.extractVzProgramsToolStripMenuItem.Name = "extractVzProgramsToolStripMenuItem";
+            this.extractVzProgramsToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.extractVzProgramsToolStripMenuItem.Text = "Extract .vz programs from disk image...";
+            this.extractVzProgramsToolStripMenuItem.ToolTipText = "Read a .dsk disk image or .scp flux capture and write every program in its directory as a .vz file with a standard header.";
+            this.extractVzProgramsToolStripMenuItem.Click += new System.EventHandler(this.extractVzProgramsToolStripMenuItem_Click);
+            //
             // openvzFileToolStripMenuItem
-            // 
+            //
             this.openvzFileToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.OpenVzFile;
             this.openvzFileToolStripMenuItem.Name = "openvzFileToolStripMenuItem";
             this.openvzFileToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
@@ -987,6 +998,7 @@
         private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImagePartialToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem extractVzProgramsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;

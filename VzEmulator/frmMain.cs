@@ -291,6 +291,41 @@ namespace VzEmulator
             }
         }
 
+        private void extractVzProgramsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The same programs a disk holds, read back the way disktools/vzdsk2vz.py does:
+            //every directory entry becomes a .vz file with a standard header.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            var folderDlg = new FolderBrowserDialog();
+            if (folderDlg.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
+            try
+            {
+                toolStripStatusLabel1.Text = Presenter.ExtractVzPrograms(openDlg.FileName, folderDlg.SelectedPath, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
         private void openMemoryImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var dlg = new OpenFileDialog();

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 using VzEmulator.Debug;
 using VzEmulator.Peripherals;
@@ -354,6 +355,33 @@ namespace VzEmulator
             if (!ScpImage.IsScpFile(fileName))
                 return 1;
             return new ScpImage(File.ReadAllBytes(fileName)).SidesPresent;
+        }
+
+        //Read every program a disk image holds back out as .vz files with standard headers,
+        //the way disktools/vzdsk2vz.py does. A .scp is decoded to sectors first, so the weak
+        //sectors the flux recovery rebuilds are recoverable the same way a .dsk is.
+        internal string ExtractVzPrograms(string inputFileName, string outputFolder, int side = 0)
+        {
+            byte[] image;
+            if (ScpImage.IsScpFile(inputFileName))
+            {
+                image = new FluxDisk(new ScpImage(File.ReadAllBytes(inputFileName)), side).DecodedContents;
+            }
+            else
+            {
+                image = File.ReadAllBytes(inputFileName);
+            }
+            var files = VzExtractor.Extract(image);
+            if (files.Count == 0)
+                return $"No programs found in {Path.GetFileName(inputFileName)}.";
+            Directory.CreateDirectory(outputFolder);
+            foreach (var file in files)
+            {
+                File.WriteAllBytes(Path.Combine(outputFolder, file.FileName), file.Contents);
+            }
+            var basicCount = files.Count(f => f.VzType == 0xF0);
+            return $"Extracted {files.Count} files to {Path.GetFileName(outputFolder)}: "
+                + $"{basicCount} BASIC, {files.Count - basicCount} binary.";
         }
 
         //The layout of the disk in a drive, whether it is a disk image or a flux capture.

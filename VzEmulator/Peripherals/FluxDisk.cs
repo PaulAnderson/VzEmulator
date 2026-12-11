@@ -37,6 +37,7 @@ namespace VzEmulator.Peripherals
         //transitions, so it comes first in the list.
         private static readonly int[] ZoneLow = { 94, 70, 65 };
         private static readonly int[] ZoneHigh = { 157, 180, 185 };
+        private const int SectorCountPerTrack = 16;
 
         //The IDAM sync byte FE and the three bytes that follow it, E7 18 C3, as the 32 bits
         //the encoding writes them, most significant bit first.
@@ -64,6 +65,7 @@ namespace VzEmulator.Peripherals
         {
             public int[] fluxValues;                // spacer-folded intervals, in resolution units, first revolution
             public List<int[]> revolutionValues;    // spacer-folded intervals of every revolution that holds flux
+            public List<int> revolutionDurations;   // declared length of each revolution, aligned with revolutionValues
             public long revolutionUnits;            // one revolution, same units
             public byte[] cells;                    // decoded bitmap, 8 cells per byte, null until decoded
             public bool fluxSuperseded;             // set once the drive has written over this track
@@ -99,6 +101,7 @@ namespace VzEmulator.Peripherals
                     continue;
                 positionFlux[position].fluxValues = capture.fluxValues;
                 positionFlux[position].revolutionValues = capture.revolutionValues;
+                positionFlux[position].revolutionDurations = capture.revolutionDurations ?? new List<int>();
                 positionFlux[position].revolutionUnits = ResolveRevolutionUnits(capture.indexTimeUnits, capture.fluxValues);
                 PositionsCaptured++;
             }
@@ -109,7 +112,7 @@ namespace VzEmulator.Peripherals
             var positions = new TrackFlux[Positions];
             for (int p = 0; p < Positions; p++)
             {
-                positions[p] = new TrackFlux { fluxValues = new int[0], revolutionValues = new List<int[]>(), revolutionUnits = 0, cells = null, fluxSuperseded = false };
+                positions[p] = new TrackFlux { fluxValues = new int[0], revolutionValues = new List<int[]>(), revolutionDurations = new List<int>(), revolutionUnits = 0, cells = null, fluxSuperseded = false };
             }
             return positions;
         }
@@ -172,8 +175,23 @@ namespace VzEmulator.Peripherals
         //every data window, the candidates for a sector are collected across all of them, and
         //the winner is the reading that checksums. A sector that straddles the index of one
         //revolution is whole across the join of two adjacent revolutions, so a sector no single
-        //revolution holds is looked for there too.
+        //revolution holds is looked for there too. A sector still missing after all of that is
+        //handed to the pair-sum slicer below, which reads the same flux under thresholds scaled
+        //to the measured revolution and can recover a weak sector by voting between passes.
         private byte[] RecoverSectors(int position, TrackFlux flux)
+        {
+            var chosen = CollectZonedSectors(position, flux);
+            if (chosen.Count < SectorCountPerTrack)
+                FillMissingFromSlicer(position, flux, chosen);
+            if (chosen.Count == 0)
+                return null;
+            return BuildTrackCells(position / 2, chosen);
+        }
+
+        //The fixed-window pass: collect every candidate the zoned decoders can verify, then
+        //choose the winner per sector. An empty result means the windows saw no sector of this
+        //track at all, which happens for a capture written from a .dsk.
+        private Dictionary<byte, byte[]> CollectZonedSectors(int position, TrackFlux flux)
         {
             int wantTrack = position / 2;
             int revCount = flux.revolutionValues.Count;
@@ -193,12 +211,12 @@ namespace VzEmulator.Peripherals
                 }
             }
             if (candidates.Count == 0)
-                return null;
+                return new Dictionary<byte, byte[]>();
 
             //A sector that spans the index of every revolution is still whole across the join
             //of two of them.
             bool allFound = true;
-            for (int sector = 0; sector < 16; sector++)
+            for (int sector = 0; sector < SectorCountPerTrack; sector++)
             {
                 if (!candidates.ContainsKey((byte)sector))
                 {
@@ -229,13 +247,13 @@ namespace VzEmulator.Peripherals
                     }
                 }
             }
+            return ChooseSectors(candidates);
+        }
 
-            var chosen = ChooseSectors(candidates);
-            if (chosen.Count == 0)
-                return null;
-
-            //The recovered track image is the .dsk shape: each sector in the slot its number
-            //names through the interleave, with the checksums recalculated over the data.
+        //The recovered track image is the .dsk shape: each sector in the slot its number
+        //names through the interleave, with the checksums recalculated over the data.
+        private byte[] BuildTrackCells(int wantTrack, Dictionary<byte, byte[]> chosen)
+        {
             var cells = new byte[TrackLength];
             foreach (var entry in chosen)
             {
@@ -256,6 +274,383 @@ namespace VzEmulator.Peripherals
                 cells[slot + SectorSlotLength - 1] = (byte)(sum >> 8);
             }
             return cells;
+        }
+
+        //The pair-sum slicer, for the sectors the fixed windows could not read. A capture whose
+        //cell pitch has drifted from the windows still reads when its thresholds are scaled to
+        //the revolution that was actually measured: an interval shorter than the data cut pairs
+        //with its neighbour, because a data transition splits one cell in two, an interval near
+        //the pitch is a clock cell, and anything else leaves the bit undecided rather than
+        //guessing. Seven threshold settings are tried in order of trust, over the revolutions
+        //stitched into one stream as well as over each revolution alone, and a sector still
+        //failing its checksum after all of them is voted between every bit slice ever taken of
+        //it, one contested bit at a time.
+        private static readonly (double Scale, double CdRatio)[] SlicerSweep =
+        {
+            (1.00, 0.58), (1.00, 0.52), (1.00, 0.64), (0.96, 0.58), (1.04, 0.58), (0.93, 0.55), (1.07, 0.62)
+        };
+
+        private const uint IdamSyncInt = 0xFEE718C3;    // FE E7 18 C3 as 32 bits, most significant bit first
+        private const uint DataSyncInt = 0xC318E7FE;    // C3 18 E7 FE, the gap that introduces a sector's data
+        private const int SyncErrorAllowance = 3;       // sync bits a noisy capture is allowed to lose
+        private const int SectorBits = (128 + 2) * 8;   // data, checksum, and the bit the write gate cuts
+
+        private struct SlicedStream
+        {
+            public int Duration;                // declared length of this stream's revolution, 0 when unknown
+            public int[] Intervals;
+        }
+
+        //A sector the slicer found: its bytes, whether its checksum verified, and - for a sector
+        //no reading has satisfied yet - the raw bit slices kept for the vote.
+        private class SlicerFinding
+        {
+            public byte[] Payload;
+            public bool CrcOk;
+        }
+
+        private void FillMissingFromSlicer(int position, TrackFlux flux, Dictionary<byte, byte[]> chosen)
+        {
+            if (flux.revolutionValues.Count == 0)
+                return;
+            int wantTrack = position / 2;
+            var durations = flux.revolutionDurations;
+
+            //The stitched stream is tried first: it is the one place a sector no revolution
+            //holds whole can still be found. Every revolution follows with its own timing.
+            int average = 0;
+            for (int r = 0; r < durations.Count; r++)
+                average += durations[r];
+            if (durations.Count > 0)
+                average /= durations.Count;
+            var streams = new List<SlicedStream>
+            {
+                new SlicedStream { Duration = average, Intervals = StitchRevolutions(flux.revolutionValues, durations) }
+            };
+            for (int r = 0; r < flux.revolutionValues.Count; r++)
+            {
+                streams.Add(new SlicedStream
+                {
+                    Duration = r < durations.Count ? durations[r] : 0,
+                    Intervals = flux.revolutionValues[r]
+                });
+            }
+
+            var results = new Dictionary<byte, SlicerFinding>();
+            var rawCandidates = new Dictionary<byte, List<sbyte[]>>();
+            foreach (var setting in SlicerSweep)
+            {
+                foreach (var stream in streams)
+                {
+                    var bits = SliceIntervals(stream.Intervals, stream.Duration, setting.Scale, setting.CdRatio);
+                    var found = ExtractSlicerSectors(bits, wantTrack, rawCandidates);
+                    foreach (var entry in found)
+                    {
+                        SlicerFinding current;
+                        if (!results.TryGetValue(entry.Key, out current) || (entry.Value.CrcOk & !current.CrcOk))
+                            results[entry.Key] = entry.Value;
+                    }
+                    if (AllSectorsOk(results))
+                        break;
+                }
+                if (AllSectorsOk(results))
+                    break;
+            }
+
+            //The vote: every bit slice ever taken of a sector that still has no verified reading.
+            foreach (var entry in rawCandidates)
+            {
+                SlicerFinding current;
+                if (results.TryGetValue(entry.Key, out current) && current.CrcOk)
+                    continue;
+                var voted = MajorityVoteSectors(entry.Value);
+                if (voted.CrcOk | !results.ContainsKey(entry.Key))
+                    results[entry.Key] = voted;
+            }
+
+            //Only a verified reading is adopted; a sector the fixed windows already hold keeps
+            //its reading, because a checksum does not fail by luck.
+            foreach (var entry in results)
+            {
+                if (entry.Value.CrcOk & !chosen.ContainsKey(entry.Key))
+                    chosen[entry.Key] = entry.Value.Payload;
+            }
+        }
+
+        private static bool AllSectorsOk(Dictionary<byte, SlicerFinding> results)
+        {
+            if (results.Count < SectorCountPerTrack)
+                return false;
+            foreach (var entry in results)
+            {
+                if (!entry.Value.CrcOk)
+                    return false;
+            }
+            return true;
+        }
+
+        //Revolutions of one pass are joined into a single stream. The pair of transitions a
+        //sector writes across the index pulse is split in two by the pulse itself, so the tail
+        //of a revolution - the time left until the pulse - is fused with the head of the next.
+        private static int[] StitchRevolutions(List<int[]> revolutions, List<int> durations)
+        {
+            var stitched = new List<int>();
+            for (int r = 0; r < revolutions.Count; r++)
+            {
+                if (revolutions[r].Length == 0)
+                    continue;
+                if (r > 0 && stitched.Count > 0 && r - 1 < durations.Count)
+                {
+                    long tail = durations[r - 1];
+                    foreach (var v in revolutions[r - 1])
+                        tail -= v;
+                    if (tail > 0)
+                    {
+                        stitched.Add((int)(tail + revolutions[r][0]));
+                        for (int i = 1; i < revolutions[r].Length; i++)
+                            stitched.Add(revolutions[r][i]);
+                        continue;
+                    }
+                }
+                stitched.AddRange(revolutions[r]);
+            }
+            return stitched.ToArray();
+        }
+
+        //The thresholds scale with the revolution that was measured: a pass that ran long has
+        //proportionally wide cells. The nominal cell width of a revolution is what the media
+        //turns one cell into at this speed; a missing declared length falls back to the pitch a
+        //nominal revolution holds.
+        private static sbyte[] SliceIntervals(int[] intervals, int durationTicks, double scale, double cdRatio)
+        {
+            double nominal = durationTicks > 0
+                ? durationTicks * 32.2e-6 * 85.0 / 60.0 * scale
+                : 1288.0 * 85.0 / 294.4 * scale;
+            double cdMax = nominal * cdRatio;
+            double singleMin = nominal * 0.70;
+            double singleMax = nominal * 1.45;
+            double pairMin = nominal * 0.68;
+            double pairMax = nominal * 1.60;
+
+            var bits = new List<sbyte>(intervals.Length);
+            int idx = 0;
+            int n = intervals.Length;
+            while (idx < n)
+            {
+                long t = intervals[idx];
+                if (t < cdMax && idx + 1 < n)
+                {
+                    long pair = t + intervals[idx + 1];
+                    if (pair >= pairMin && pair <= pairMax)
+                    {
+                        bits.Add(1);
+                        idx += 2;
+                        continue;
+                    }
+                }
+                if (t >= singleMin && t <= singleMax)
+                {
+                    bits.Add(0);
+                    idx++;
+                    continue;
+                }
+                bits.Add(-1);
+                idx++;
+            }
+            return bits.ToArray();
+        }
+
+        //Sectors are located by their IDAM and their data by the gap that introduces it, both
+        //matched as 32-bit patterns with a few bits of error allowed, because weak bits lose
+        //sync bits and a strict match throws the sector away. What decides a sector is its
+        //checksum; a slice that fails it is kept for the vote rather than dropped.
+        private static Dictionary<byte, SlicerFinding> ExtractSlicerSectors(sbyte[] bits, int expectedTrack, Dictionary<byte, List<sbyte[]>> rawCandidates)
+        {
+            var found = new Dictionary<byte, SlicerFinding>();
+            int n = bits.Length;
+            uint win = 0;
+            int i = 0;
+            while (i < n - 24)
+            {
+                win = ((win << 1) | (uint)(bits[i] == 1 ? 1 : 0)) & 0xFFFFFFFF;
+                if (i >= 31 && HammingDistance(win ^ IdamSyncInt) <= SyncErrorAllowance)
+                {
+                    int pos = i + 1;
+                    int trk = ReadStrict(bits, pos);
+                    int sec = ReadStrict(bits, pos + 8);
+                    int hdrChk = ReadStrict(bits, pos + 16);
+
+                    if (trk == expectedTrack && sec >= 0 && sec < SectorCountPerTrack && hdrChk == ((trk + sec) & 0xFF))
+                    {
+                        uint dWin = 0;
+                        int scanStart = pos + 24;
+                        int scanEnd = Math.Min(n - SectorBits, scanStart + 64 * 8);
+                        for (int s = scanStart; s < scanEnd; s++)
+                        {
+                            dWin = ((dWin << 1) | (uint)(bits[s] == 1 ? 1 : 0)) & 0xFFFFFFFF;
+                            if (s - scanStart < 31 || HammingDistance(dWin ^ DataSyncInt) > SyncErrorAllowance)
+                                continue;
+                            int dPos = s + 1;
+                            if (dPos + SectorBits > n)
+                                break;
+                            var slice = new sbyte[SectorBits];
+                            Array.Copy(bits, dPos, slice, 0, SectorBits);
+
+                            //The write gate turns off at the last checksum bit, so a capture cut
+                            //there loses it and nothing else; every other bit of the slice must
+                            //have been read.
+                            bool clean = true;
+                            for (int b = 0; b < SectorBits - 1; b++)
+                            {
+                                if (slice[b] < 0)
+                                {
+                                    clean = false;
+                                    break;
+                                }
+                            }
+                            if (clean)
+                            {
+                                byte cLo, cHi;
+                                var payload = AssembleSector(slice, out cLo, out cHi);
+                                if (CheckSlicerChecksum(payload, cLo, cHi, slice[SectorBits - 1] < 0))
+                                {
+                                    SlicerFinding current;
+                                    if (!found.TryGetValue((byte)sec, out current) || !current.CrcOk)
+                                        found[(byte)sec] = new SlicerFinding { Payload = payload, CrcOk = true };
+                                    i = dPos + SectorBits;
+                                    win = 0;
+                                    break;
+                                }
+                            }
+                            AddRawCandidate(rawCandidates, (byte)sec, slice);
+                            break;
+                        }
+                    }
+                }
+                i++;
+            }
+            return found;
+        }
+
+        //Every bit slice a sector produced is voted bit by bit, the undecided bits abstaining.
+        //A vote that still fails its checksum is given one more chance: the contested bits, the
+        //ones the passes disagreed about, are flipped one at a time, least confident first.
+        private static SlicerFinding MajorityVoteSectors(List<sbyte[]> candidates)
+        {
+            var voted = new int[SectorBits];
+            var contested = new List<(int Margin, int Bit)>();
+            for (int b = 0; b < SectorBits; b++)
+            {
+                int ones = 0;
+                int zeros = 0;
+                foreach (var cand in candidates)
+                {
+                    if (cand[b] == 1)
+                        ones++;
+                    else if (cand[b] == 0)
+                        zeros++;
+                }
+                voted[b] = ones >= zeros ? 1 : 0;
+                if (ones > 0 && zeros > 0)
+                    contested.Add((Math.Abs(ones - zeros), b));
+            }
+            contested.Sort((a, b) => a.Margin != b.Margin ? a.Margin - b.Margin : a.Bit - b.Bit);
+
+            byte cLo, cHi;
+            var payload = AssembleSector(voted, out cLo, out cHi);
+            if (CheckSlicerChecksum(payload, cLo, cHi, true))
+                return new SlicerFinding { Payload = payload, CrcOk = true };
+
+            for (int c = 0; c < contested.Count && c < 64; c++)
+            {
+                voted[contested[c].Bit] ^= 1;
+                payload = AssembleSector(voted, out cLo, out cHi);
+                if (CheckSlicerChecksum(payload, cLo, cHi, true))
+                    return new SlicerFinding { Payload = payload, CrcOk = true };
+                voted[contested[c].Bit] ^= 1;
+            }
+            return new SlicerFinding { Payload = payload, CrcOk = false };
+        }
+
+        //1040 bits to a 128-byte payload plus its two checksum bytes, most significant bit
+        //first. An undecided bit contributes a zero, matching what a vote treats it as.
+        private static byte[] AssembleSector(sbyte[] bits, out byte cLo, out byte cHi)
+        {
+            var values = new int[bits.Length];
+            for (int i = 0; i < bits.Length; i++)
+                values[i] = bits[i] == 1 ? 1 : 0;
+            return AssembleSector(values, out cLo, out cHi);
+        }
+
+        //130 bytes from 1040 bits, most significant bit first.
+        private static byte[] AssembleSector(int[] bits, out byte cLo, out byte cHi)
+        {
+            var result = new byte[130];
+            for (int b = 0; b < 130; b++)
+            {
+                int value = 0;
+                for (int k = 0; k < 8; k++)
+                    value = (value << 1) | bits[b * 8 + k];
+                result[b] = (byte)value;
+            }
+            cLo = result[128];
+            cHi = result[129];
+            var payload = new byte[128];
+            Array.Copy(result, payload, 128);
+            return payload;
+        }
+
+        //The two checksum bytes follow the data in either order, and when the write gate cut
+        //the last bit of the high byte, the flipped candidate is tried as well.
+        private static bool CheckSlicerChecksum(byte[] payload, int cLo, int cHi, bool allowLastBitFlip)
+        {
+            int sum = 0;
+            foreach (var b in payload)
+                sum += b;
+            sum &= 0xFFFF;
+            for (int hi = 0; hi < (allowLastBitFlip ? 2 : 1); hi++)
+            {
+                int candidate = hi == 0 ? cHi : cHi ^ 1;
+                if ((cLo | (candidate << 8)) == sum | ((cLo << 8) | candidate) == sum)
+                    return true;
+            }
+            return false;
+        }
+
+        private static int HammingDistance(uint value)
+        {
+            int count = 0;
+            while (value != 0)
+            {
+                value &= value - 1;
+                count++;
+            }
+            return count;
+        }
+
+        //Eight bits to a byte, or -1 when any of them was left undecided: a sync pattern or
+        //an ID field with a hole in it is not a sync pattern or an ID field.
+        private static int ReadStrict(sbyte[] bits, int start)
+        {
+            int value = 0;
+            for (int k = 0; k < 8; k++)
+            {
+                if (start + k >= bits.Length || bits[start + k] < 0)
+                    return -1;
+                value = (value << 1) | (bits[start + k] == 1 ? 1 : 0);
+            }
+            return value;
+        }
+
+        private static void AddRawCandidate(Dictionary<byte, List<sbyte[]>> candidates, byte sector, sbyte[] slice)
+        {
+            List<sbyte[]> list;
+            if (!candidates.TryGetValue(sector, out list))
+            {
+                list = new List<sbyte[]>();
+                candidates[sector] = list;
+            }
+            list.Add(slice);
         }
 
         //One bit per flux interval: an interval inside the data window means a transition

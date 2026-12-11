@@ -56,6 +56,7 @@ namespace VzEmulator.Peripherals
             public int fluxCount;                     // raw values in the file, before spacer folding
             public int[] fluxValues;                  // spacer-folded intervals, in resolution units
             public List<int[]> revolutionValues;      // one entry per revolution that holds flux; the first is fluxValues
+            public List<int> revolutionDurations;     // declared length of each revolution, aligned with revolutionValues
         }
 
         public static bool IsScpFormat(byte[] fileContents)
@@ -168,6 +169,7 @@ namespace VzEmulator.Peripherals
             //from another; a decoder that saw only the first pass would drop what the later
             //passes hold.
             var revolutionValues = new List<int[]>();
+            var revolutionDurations = new List<int>();
             int[] firstRevolution = new int[0];
             int indexTime = 0;
             int fluxCount = 0;
@@ -210,6 +212,9 @@ namespace VzEmulator.Peripherals
                 if (rev == 0)
                     firstRevolution = values.ToArray();
                 revolutionValues.Add(values.ToArray());
+                //The declared revolution length travels with the revolution it describes, so a
+                //decoder can scale its timing to the actual speed of that pass.
+                revolutionDurations.Add(ReadInt32LE(fileContents, revDescriptor));
             }
 
             found.Add(new TrackCapture
@@ -221,7 +226,8 @@ namespace VzEmulator.Peripherals
                 indexTimeUnits = indexTime,
                 fluxCount = fluxCount,
                 fluxValues = firstRevolution,
-                revolutionValues = revolutionValues
+                revolutionValues = revolutionValues,
+                revolutionDurations = revolutionDurations
             });
         }
 
