@@ -8,8 +8,8 @@
 ;   - Stepper Scaling       : 2 phase steps/track <= 50 trk (48 TPI),
 ;                             1 phase step/track  >= 51 trk (96 TPI)
 ;   - Bitmap Spillover      : >124 B spills to Track 0 Sec 16 (or Track 1 Sec 0)
-;   - Subdirectories        : MKDIR "NAME", CD "NAME", CD "..", CD "/", CD,
-;                             and non-empty directory protection in ERA
+;   - Subdirectories        : MKDIR NAME, CD NAME, CD .., CD /, CD, PWD
+;                             (quotes optional on MKDIR/CD; non-empty ERA guard)
 ; ============================================================================
 
     DEVICE NOSLOT64K
@@ -19,8 +19,10 @@
     INCBIN "VZ300.rom"
 
 ; --- External Main BASIC & DOS ROM Entry Points (DOS V1.2) ---
+S032A       EQU 0x032A      ; Print single character in A
 L1997       EQU 0x1997      ; ?SYNTAX ERROR
 L1E4A       EQU 0x1E4A      ; ?FC ERROR (Illegal function call)
+S28A7       EQU 0x28A7      ; Print null-terminated string at HL
 S2B1C       EQU 0x2B1C      ; Evaluate 8-bit integer expression into A
 S4241       EQU 0x4241      ; DOS error handler
 S4738       EQU 0x4738      ; Zero 128-byte sector buffer at (IY+0x31..32)
@@ -61,7 +63,7 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     ORG 0x40DE
     CALL S_BOOT_DPB         ; Exact 3 B (was CALL L5F41)
 
-    ; --- Point RST 0x10 Command Hook to Relocated Tables (Adds MKDIR, CD) ---
+    ; --- Point RST 0x10 Command Hook to Relocated Tables (MKDIR, CD, PWD) ---
     ORG 0x42EF
     LD DE, T_DOS_KW - 1     ; Exact 3 B (was 0x432D)
 
@@ -73,10 +75,10 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     CALL S_MTR_PROBE
     DS 9, 0x00
 
-    ; --- SAVE: Read Bitmap (448C..44AB, 32 B) ---
+    ; --- SAVE: Read Bitmap (448C..44AB, 32 B) & Helper Pocket (4491..44AB) ---
     ORG 0x448C
     CALL S_RD_BM
-    DS 29, 0x00
+    JR 0x44AC
 
     ; --- SAVE: Free Sector Index Using (IY+16, IY+15) (4541..4551, 17 B) ---
     ORG 0x4541
@@ -86,7 +88,7 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     ; --- SAVE: Write Bitmap (459D..45C5, 41 B; preserves 45C6: PUSH AF) ---
     ORG 0x459D
     CALL S_WR_BM
-    DS 38, 0x00
+    JR 0x45C6
 
     ; --- OPEN (4632..463D, 12 B): Motor On + Probe DPB ---
     ORG 0x4632
@@ -130,20 +132,31 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     CALL S_ERA_CHK
     DS 6, 0x00
 
-    ; --- ERA: Read Bitmap (49D7..49F6, 32 B) ---
+    ; --- ERA: Read Bitmap (49D7..49F6, 32 B) & S_CHK_RNG Pocket (49DC..49F6) ---
     ORG 0x49D7
     CALL S_RD_BM
-    DS 29, 0x00
+    JR 0x49F7
+
+S_CHK_RNG:
+    PUSH AF                 ; Validate 1 <= A < B while preserving Z flag
+    OR A
+    JP Z, L1E4A
+    CP B
+    JP NC, L1E4A
+    POP AF
+    RET
+
+    ASSERT $ <= 0x49F7
 
     ; --- ERA: Free Sector Index Using (IY+12, IY+11) (4A27..4A37, 17 B) ---
     ORG 0x4A27
     CALL S_BM_IDX_12
     DS 14, 0x00
 
-    ; --- ERA: Write Bitmap (4A4F..4A7A, 44 B) ---
+    ; --- ERA: Write Bitmap (4A4F..4A7A, 44 B) & Helper Pocket (4A54..4A7A) ---
     ORG 0x4A4F
     CALL S_WR_BM
-    DS 41, 0x00
+    JR 0x4A7B
 
     ; --- REN: Motor On + WP Check + Probe DPB (4A98..4AAB, 20 B) ---
     ORG 0x4A98
@@ -236,8 +249,7 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     DS 12, 0x00
 
     ORG 0x52F4
-    JP S_STATUS_CNT         ; 52F4..530D (26 B; preserves 530E: LD L, E)
-    DS 23, 0x00
+    JP S_STATUS_CNT         ; 52F4..52F6 (3 B; 52F7..530D reclaimed for S_DRIVE_RST)
 
     ; --- L53EA: Header Retries & Track-Mismatch Recalibration ---
     ORG 0x53EA
@@ -311,7 +323,7 @@ L5F52       EQU 0x5F52      ; Turn drive motor & stepper coils OFF
     ORG 0x432E
 
 S_MKDIR:
-    CALL L5367              ; Parse quoted 8-char name into IY+01..08 & check EOL
+    CALL S_PARSE_NAME       ; Parse quoted ("NAME") or unquoted (NAME) into IY+01..08
     OR A
     JP NZ, S4241
     PUSH HL                 ; Save BASIC text pointer
@@ -335,11 +347,11 @@ S_MKDIR:
 S_CD:
     DEC HL
     RST 0x10
-    JP Z, L_CD_ROOT         ; Bare 'CD' -> return to root
-    CALL L5367
+    JP Z, L_CD_ROOT         ; Bare 'CD' or 'CD:...' -> return to root
+    CALL S_PARSE_NAME       ; Parse quoted or unquoted (NAME, .., /)
     OR A
     JP NZ, S4241
-    JP L_CD_DISPATCH        ; Handle "/", "..", or subdirectory lookup
+    JP L_CD_DISPATCH
 
 S_INIT_SUBDIR:
     CALL S4738              ; Zero 128-byte sector buffer at (IY+0x31..32)
@@ -355,6 +367,84 @@ S_INIT_SUBDIR:
     JP 0x474C               ; Write sector via L4749 tail (CALL L59A1 / err check / RET)
 
     ASSERT $ <= 0x4391
+
+; ----------------------------------------------------------------------------
+; SMALL RECLAIMED POCKETS (Unreachable via JR / JP Over Inline Bitmap Code)
+; ----------------------------------------------------------------------------
+    ORG 0x4491              ; 27 B (skipped by 448F: JR 0x44AC)
+
+S_MTR_PROBE:
+    CALL S_MTR_50MS
+    JP S_PROBE_DPB
+
+S_MTR_WP_P:
+    CALL S_MTR_WP
+    JP S_PROBE_DPB
+
+S_PROBE_DIR:
+    CALL S_PROBE_DPB
+    JP S_DIR_INIT
+
+    ASSERT $ <= 0x44AC
+
+    ORG 0x45A2              ; 36 B (skipped by 45A0: JR 0x45C6)
+
+S_DIR_SETUP:
+    CALL S_5968_SETUP
+    LD C, B
+    LD DE, 0x0006
+    RET
+
+S_5913_SETUP:
+    PUSH IY
+    POP DE
+    INC DE
+S_5968_SETUP:
+    LD L, (IY+0x31)
+    LD H, (IY+0x32)
+    LD B, 0x08
+    LD A, (IY+0x3F)
+    OR A
+    RET Z
+    LD B, 0x07
+    RET
+
+    ASSERT $ <= 0x45C6
+
+    ORG 0x4A54              ; 39 B (skipped by 4A52: JR 0x4A7B)
+
+S_DCOPY_PROBE:
+    CALL L5F41
+    LD A, (IY+0x12)
+    OR A
+    RET NZ
+    CALL S_PROBE_DPB
+    LD HL, 0xFFC8
+    ADD HL, SP
+    LD DE, 0x7AE9
+    OR A
+    SBC HL, DE
+    CALL S_DCOPY_CHK
+    LD (IY+0x36), H
+    LD (IY+0x12), 0x00
+    LD (IY+0x11), 0x00
+    RET
+
+    ASSERT $ <= 0x4A7B
+
+    ORG 0x52F7              ; 23 B (unreachable after 52F4: JP S_STATUS_CNT)
+
+S_DRIVE_RST:
+    LD C, A                 ; Preserve drive # (1 or 2) in C for DCOPY callers
+    XOR A
+    LD (IY+0x3F), A
+    LD (IY+0x40), A
+    LD A, C
+    CP 0x01
+    JP NZ, 0x4D8D
+    JP 0x4D88
+
+    ASSERT $ <= 0x530E
 
 ; ----------------------------------------------------------------------------
 ; POCKET 2 (0x471A-0x4737, 30 B) & POCKET 3 (0x4757-0x4777, 33 B): INIT Parser
@@ -428,6 +518,7 @@ T_DOS_KW:
     DB 0xD3, "TATUS"        ; 15: STATUS
     DB 0xCD, "KDIR"         ; 16: MKDIR
     DB 0xC3, "D"            ; 17: CD
+    DB 0xD0, "WD"           ; 18: PWD
     DB 0x80
 
 T_DOS_JT:
@@ -449,6 +540,7 @@ T_DOS_JT:
     DW 0x52D5               ; 15: STATUS
     DW S_MKDIR              ; 16: MKDIR
     DW S_CD                 ; 17: CD
+    DW S_PWD                ; 18: PWD
 
 ; --- S_BM_LEN: Total Bitmap Bytes in BC; Carry=1 if > 124 (0x7C) ---
 S_BM_LEN:
@@ -577,7 +669,7 @@ S_STATUS_CNT:
     ASSERT $ <= 0x4CC7
 
 ; ----------------------------------------------------------------------------
-; POCKET 5 (0x54CE-0x56DE, 529 B): Deduplicate L53EA Sync, Bitmap & Init Aux
+; POCKET 5A (0x54CE-0x56DE, 529 B): Deduplicate L53EA Sync & Bitmap Routines
 ; ----------------------------------------------------------------------------
     ORG 0x54CE
 
@@ -650,6 +742,17 @@ S_PROBE_DPB:
     XOR A
     RET
 
+; --- S_BM_PTR2: HL = (IY+34..35) + 0x7C, DE = (IY+31..32), BC = 0x007C ---
+S_BM_PTR2:
+    LD HL, 0x007C
+    LD E, (IY+0x34)
+    LD D, (IY+0x35)
+    ADD HL, DE
+    LD E, (IY+0x31)
+    LD D, (IY+0x32)
+    LD BC, 0x007C
+    RET
+
 ; --- S_RD_BM: Probe DPB & Load 1- or 2-Sector Bitmap into (IY+34..35) ---
 S_RD_BM:
     CALL S_PROBE_DPB
@@ -665,14 +768,8 @@ S_RD_BM:
     CALL L5B27
     OR A
     JP NZ, S4241
-    LD HL, 0x007C
-    LD E, (IY+0x34)
-    LD D, (IY+0x35)
-    ADD HL, DE
-    EX DE, HL
-    LD L, (IY+0x31)
-    LD H, (IY+0x32)
-    LD BC, 0x007C
+    CALL S_BM_PTR2
+    EX DE, HL               ; Copy sector buffer -> RAM bitmap + 124
     LDIR
 .rd_done:
     XOR A
@@ -707,13 +804,7 @@ S_WR_BM:
     JR NC, .wr_done
     CALL S_BM_SEC2
     CALL S4738
-    LD HL, 0x007C
-    LD E, (IY+0x34)
-    LD D, (IY+0x35)
-    ADD HL, DE
-    LD E, (IY+0x31)
-    LD D, (IY+0x32)
-    LD BC, 0x007C
+    CALL S_BM_PTR2          ; Copy RAM bitmap + 124 -> sector buffer
     LDIR
     CALL L59A1
     OR A
@@ -763,34 +854,7 @@ S_INIT_BM:
     SET 0, (HL)
 .ibm_write:
     CALL S_WR_BM
-S_PARK_HEAD:
-    LD A, (IY+0x3B)
-    DEC A
-    LD B, A
-    JP L5F01
-
-S_RECAL:
-    LD B, (IY+0x3B)
-    JP L5F01
-
-S_DRIVE_RST:
-    LD C, A                 ; Preserve drive # (1 or 2) in C for DCOPY callers
-    XOR A
-    LD (IY+0x3F), A
-    LD (IY+0x40), A
-    LD A, C
-    CP 0x01
-    JP NZ, 0x4D8D
-    JP 0x4D88
-
-S_CHK_RNG:
-    PUSH AF                 ; Preserve Z flag from S2B1C
-    OR A
-    JP Z, L1E4A
-    CP B
-    JP NC, L1E4A
-    POP AF
-    RET
+    JP S_PARK_HEAD
 
 S_INIT_DPB:
     LD (IY+0x3A), 0x10
@@ -806,26 +870,132 @@ S_BOOT_DPB:
     CALL S_INIT_DPB
     JP L5F41
 
+S_DCOPY_NEXT:
+    INC (IY+0x11)
+    LD A, (IY+0x11)
+    CP (IY+0x3A)
+    RET C
+    LD (IY+0x11), 0x00
+    INC (IY+0x12)
+    LD A, (IY+0x12)
+    CP (IY+0x3B)
+    RET Z
+    OR A
+    RET
+
     ASSERT $ <= 0x56DF
 
 ; ----------------------------------------------------------------------------
-; POCKET 6 (0x5BEA-0x5DFD, 532 B): Deduplicate L5B27 Sync, Subdir & CD Logic
+; POCKET 5B (0x56DF-0x57FA, 284 B): Deduplicate L53EA Track/Sector Read,
+; Unquoted/Quoted Name Parser & Subdirectory Growth (Preserves 0x57FB Checksum!)
 ; ----------------------------------------------------------------------------
-    ORG 0x5BEA
+    ORG 0x56DF
 
+    ; Verify Track byte via S_FM_IN
     CALL S_FM_IN
-    CP 0xC3
-    JP NZ, L5B50
+    CP (IY+0x12)
+    JR Z, .l53_sec
+    DEC L
+    JP NZ, 0x53FB
+    JP 0x53F0
+.l53_sec:
+    ; Verify Sector byte via S_FM_IN, then jump to untouched 0x57FB checksum read
     CALL S_FM_IN
-    CP 0x18
-    JP NZ, L5B27
-    CALL S_FM_IN
-    CP 0xE7
-    JP NZ, L5B27
-    CALL S_FM_IN
-    CP 0xFE
-    JP NZ, L5B27
-    JP L5E05
+    CP (IY+0x11)
+    JP Z, 0x57FB
+    DEC H
+    JP NZ, L5431
+    LD A, 0x09
+    OR A
+    RET
+
+; --- S_PARSE_NAME: Parse Quoted ("NAME") or Unquoted (NAME) into IY+01..08 ---
+; Detokenizes BASIC tokens >= 0x80 (e.g. '/' = 0xD0, or keywords inside names)
+S_PARSE_NAME:
+.pn_sp:
+    LD A, (HL)
+    CP 0x20
+    JR NZ, .pn_chk
+    INC HL
+    JR .pn_sp
+.pn_chk:
+    CP 0x22                 ; Quoted string?
+    JP Z, L5367             ; Delegate to stock quoted parser
+    OR A                    ; Empty (EOL)?
+    JR Z, .pn_err
+    CP 0x3A                 ; Empty (':')?
+    JR Z, .pn_err
+    PUSH IY                 ; Space-fill IY+01..08
+    POP DE
+    INC DE
+    PUSH DE
+    LD B, 0x08
+    LD A, 0x20
+.pn_clr:
+    LD (DE), A
+    INC DE
+    DJNZ .pn_clr
+    POP DE                  ; DE = IY+1
+    LD B, 0x08              ; Max 8 characters
+.pn_loop:
+    LD A, (HL)
+    OR A
+    RET Z                   ; EOL -> A=0 (success)
+    CP 0x3A
+    JR Z, .pn_ok            ; ':' -> A=0 (success)
+    CP 0x20
+    JR Z, .pn_trail         ; Trailing spaces -> verify EOL/':'
+    CP 0x22
+    JR Z, .pn_err           ; Stray quote inside unquoted name
+    INC HL
+    OR A
+    JP M, .pn_tok           ; Token >= 0x80 -> expand via main ROM table 0x1650
+    CALL .pn_put
+    JR .pn_loop
+.pn_tok:
+    PUSH HL
+    SUB 0x7F                ; 1-based keyword index
+    LD C, A
+    LD HL, 0x1650
+.pn_scan:
+    LD A, (HL)
+    OR A
+    INC HL
+    JP P, .pn_scan
+    DEC C
+    JR NZ, .pn_scan
+    AND 0x7F                ; First ASCII char of keyword
+.pn_tcopy:
+    CALL .pn_put
+    LD A, (HL)
+    INC HL
+    OR A
+    JP P, .pn_tcopy
+    POP HL
+    JR .pn_loop
+.pn_put:
+    INC B                   ; Ignore characters beyond 8
+    DEC B
+    RET Z
+    LD (DE), A
+    INC DE
+    DEC B
+    RET
+.pn_trail:
+    INC HL
+    LD A, (HL)
+    CP 0x20
+    JR Z, .pn_trail
+    OR A
+    RET Z
+    CP 0x3A
+    JR Z, .pn_ok
+.pn_err:
+    LD A, 0x01              ; ?SYNTAX ERROR
+    RET
+.pn_ok:
+    XOR A
+    RET
 
 ; --- S_GROW_SUBDIR: Allocate & Chain New Sector When Subdirectory Fills ---
 S_GROW_SUBDIR:
@@ -874,6 +1044,37 @@ S_GROW_SUBDIR:
     LD H, (IY+0x32)
     XOR A
     RET
+
+S_PARK_HEAD:
+    LD A, (IY+0x3B)
+    DEC A
+    LD B, A
+    JP L5F01
+
+S_RECAL:
+    LD B, (IY+0x3B)
+    JP L5F01
+
+    ASSERT $ <= 0x57FB
+
+; ----------------------------------------------------------------------------
+; POCKET 6 (0x5BEA-0x5DFD, 532 B): L5B27 Sync, ERA Guard, CD & Full-Path PWD
+; ----------------------------------------------------------------------------
+    ORG 0x5BEA
+
+    CALL S_FM_IN
+    CP 0xC3
+    JP NZ, L5B50
+    CALL S_FM_IN
+    CP 0x18
+    JP NZ, L5B27
+    CALL S_FM_IN
+    CP 0xE7
+    JP NZ, L5B27
+    CALL S_FM_IN
+    CP 0xFE
+    JP NZ, L5B27
+    JP L5E05
 
 ; --- S_ERA_CHK: Prevent Deleting Non-Empty Subdirectory ('S') ---
 S_ERA_CHK:
@@ -932,11 +1133,11 @@ S_ERA_CHK:
     POP DE
     RET
 
-; --- L_CD_ROOT & L_CD_DISPATCH: Handle CD, CD "/", CD "..", and CD "NAME" ---
+; --- L_CD_ROOT & L_CD_DISPATCH: Handle CD, CD /, CD .., and CD NAME ---
 L_CD_ROOT:
     XOR A
-    LD (IY+0x3F), A         ; CWD Track = 0 (Root)
-    LD (IY+0x40), A         ; CWD Sector = 0 (Root)
+    LD (IY+0x3F), A
+    LD (IY+0x40), A
     RET
 
 L_CD_DISPATCH:
@@ -954,25 +1155,25 @@ L_CD_DISPATCH:
     CP 0x2E                 ; Second '.' ?
     JR NZ, .cd_find
     LD A, (IY+0x03)
-    CP 0x20                 ; Exact ".." (3rd char is space)?
+    CP 0x20                 ; Exact ".." ?
     JR NZ, .cd_find
-    LD A, (IY+0x3F)         ; Already in Root (Track 0)?
+    LD A, (IY+0x3F)         ; Already in Root?
     OR A
-    RET Z                   ; Already at root -> done
-    PUSH HL                 ; Save BASIC text pointer
-    CALL S_MTR_PROBE        ; DI, motor on, 50 ms spin-up, probe DPB
-    CALL S_DIR_INIT         ; Target = current subdir's 1st sector (IY+3F, IY+40)
-    CALL L5B27              ; Read 1st sector of current subdir into buffer
+    RET Z
+    PUSH HL
+    CALL S_MTR_PROBE
+    CALL S_DIR_INIT
+    CALL L5B27
     OR A
     JP NZ, S4241
-    LD L, (IY+0x31)         ; Read (ParentTrack, ParentSector) at buffer + 0x7C..7D
+    LD L, (IY+0x31)         ; Read (ParentTrack, ParentSector) at +0x7C..7D
     LD H, (IY+0x32)
     LD DE, 0x007C
     ADD HL, DE
-    LD A, (HL)              ; Parent Track (0x00 = Root)
+    LD A, (HL)
     LD (IY+0x3F), A
     INC HL
-    LD A, (HL)              ; Parent Sector (0x00 = Root)
+    LD A, (HL)
     LD (IY+0x40), A
     JR L_CD_EXIT
 .cd_find:
@@ -1003,67 +1204,159 @@ L_CD_EXIT:
     POP HL
     RET
 
-; --- Directory Setup, Motor & DCOPY Helpers ---
-S_DIR_SETUP:
-    CALL S_5968_SETUP
-    LD C, B
-    LD DE, 0x0006
+; --- S_PWD: Walk Parent Links On Disk & Print Full Path (e.g. /PAUL/SUB) ---
+S_PWD:
+    PUSH HL                 ; Save BASIC text pointer
+    LD A, (IY+0x3F)         ; In Root directory (Track 0)?
+    OR A
+    JR NZ, .pwd_sub
+    LD A, 0x2F              ; Fast path: print '/' + CR without spinning up drive
+    CALL S032A
+    LD A, 0x0D
+    CALL S032A
+    POP HL
     RET
-
-S_5913_SETUP:
-    PUSH IY
-    POP DE
-    INC DE
-S_5968_SETUP:
+.pwd_sub:
+    LD L, (IY+0x34)         ; Use 248-byte RAM bitmap area as scratch buffer
+    LD H, (IY+0x35)
+    LD DE, 0x00F7
+    ADD HL, DE
+    PUSH HL
+    POP IX                  ; IX builds full path string backwards
+    LD (IX+0), 0x00         ; Null terminator
+    DEC IX
+    LD (IX+0), 0x0D         ; Trailing CR
+    DEC IX
+    CALL S_MTR_PROBE        ; DI, motor on, 50 ms spin-up, refresh DPB
+    LD D, (IY+0x3F)         ; D = curT
+    LD E, (IY+0x40)         ; E = curS
+.pwd_up:
+    LD A, D                 ; Reached Root (curT == 0)?
+    OR A
+    JP Z, .pwd_print
+    LD (IY+0x12), D         ; Read 1st sector of current subdir to get parent link
+    LD (IY+0x11), E
+    PUSH DE                 ; Stack: [BASIC_HL, curT/curS]
+    CALL L5B27
+    OR A
+    JP NZ, S4241
     LD L, (IY+0x31)
     LD H, (IY+0x32)
-    LD B, 0x08
-    LD A, (IY+0x3F)
+    LD DE, 0x007C
+    ADD HL, DE
+    LD D, (HL)              ; D = parT
+    INC HL
+    LD E, (HL)              ; E = parS
+    LD (IY+0x12), D
+    LD (IY+0x11), E
+    PUSH DE                 ; Stack: [BASIC_HL, curT/curS, parT/parS]
+.pwd_sec:
+    CALL L5B27              ; Read parent directory sector
     OR A
-    RET Z
+    JP NZ, S4241
+    POP HL                  ; H = parT, L = parS
+    POP DE                  ; D = curT, E = curS
+    PUSH DE
+    PUSH HL                 ; Stack restored: [BASIC_HL, curT/curS, parT/parS]
+    LD B, 0x08              ; 8 entries/sector in Root, 7 in Subdirectory
+    LD A, H
+    OR A
+    JR Z, .pwd_cnt_ok
     LD B, 0x07
-    RET
-
-S_MTR_PROBE:
-    CALL S_MTR_50MS
-    JP S_PROBE_DPB
-
-S_MTR_WP_P:
-    CALL S_MTR_WP
-    JP S_PROBE_DPB
-
-S_PROBE_DIR:
-    CALL S_PROBE_DPB
-    JP S_DIR_INIT
-
-S_DCOPY_PROBE:
-    CALL L5F41
-    LD A, (IY+0x12)
+.pwd_cnt_ok:
+    LD L, (IY+0x31)
+    LD H, (IY+0x32)
+.pwd_ent:
+    LD A, (HL)
+    CP 0x53                 ; Must be 'S' entry
+    JR NZ, .pwd_nxt_ent
+    PUSH HL
+    LD A, 0x0A
+    ADD A, L
+    LD L, A
+    JR NC, .no_c1
+    INC H
+.no_c1:
+    LD A, (HL)
+    CP D                    ; StartTrack == curT?
+    JR NZ, .pwd_no
+    INC HL
+    LD A, (HL)
+    CP E                    ; StartSector == curS?
+    JR Z, .pwd_found
+.pwd_no:
+    POP HL
+.pwd_nxt_ent:
+    LD A, 0x10
+    ADD A, L
+    LD L, A
+    JR NC, .no_c2
+    INC H
+.no_c2:
+    DJNZ .pwd_ent
+    POP DE                  ; Peek parT in D
+    PUSH DE
+    LD A, D
     OR A
-    RET NZ
-    CALL S_PROBE_DPB
-    LD HL, 0xFFC8
-    ADD HL, SP
-    LD DE, 0x7AE9
-    OR A
-    SBC HL, DE
-    CALL S_DCOPY_CHK
-    LD (IY+0x36), H
-    LD (IY+0x12), 0x00
-    LD (IY+0x11), 0x00
-    RET
-
-S_DCOPY_NEXT:
-    INC (IY+0x11)
+    JR NZ, .pwd_par_sub
+    INC (IY+0x11)           ; Root parent: scan Track 0 Sectors 0..14
     LD A, (IY+0x11)
-    CP (IY+0x3A)
-    RET C
-    LD (IY+0x11), 0x00
-    INC (IY+0x12)
-    LD A, (IY+0x12)
-    CP (IY+0x3B)
-    RET Z
+    CP 0x0F
+    JP NZ, .pwd_sec
+    JR .pwd_orph
+.pwd_par_sub:
+    LD L, (IY+0x31)         ; Subdir parent: follow chain link at +0x7E..7F
+    LD H, (IY+0x32)
+    LD DE, 0x007E
+    ADD HL, DE
+    LD A, (HL)
     OR A
+    JR Z, .pwd_orph
+    LD (IY+0x12), A
+    INC HL
+    LD A, (HL)
+    LD (IY+0x11), A
+    JP .pwd_sec
+.pwd_orph:
+    LD (IX+0), 0x3F         ; Orphan fallback: emit '/?' and stop
+    DEC IX
+    LD (IX+0), 0x2F
+    DEC IX
+    POP DE
+    POP DE
+    JR .pwd_print
+.pwd_found:
+    POP HL                  ; HL = start of matched 16-byte entry
+    LD DE, 0x0009
+    ADD HL, DE              ; Point to last byte of 8-char name (offset +9)
+    LD B, 0x08
+.pwd_trim:
+    LD A, (HL)
+    CP 0x20                 ; Skip trailing spaces
+    JR NZ, .pwd_copy
+    DEC HL
+    DJNZ .pwd_trim
+    JR .pwd_slash
+.pwd_copy:
+    LD A, (HL)              ; Copy name characters backwards into IX
+    LD (IX+0), A
+    DEC IX
+    DEC HL
+    DJNZ .pwd_copy
+.pwd_slash:
+    LD (IX+0), 0x2F         ; Prepend '/'
+    DEC IX
+    POP DE                  ; Move up: cur = (parT, parS)
+    POP BC                  ; Discard old (curT, curS)
+    JP .pwd_up
+.pwd_print:
+    CALL L5F52              ; Turn drive motor off
+    EI
+    INC IX                  ; IX points to leading '/'
+    PUSH IX
+    POP HL
+    CALL S28A7              ; Print full path + CR
+    POP HL                  ; Restore BASIC text pointer
     RET
 
     ASSERT $ <= 0x5DFE
