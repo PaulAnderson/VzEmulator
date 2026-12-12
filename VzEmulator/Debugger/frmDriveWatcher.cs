@@ -403,6 +403,13 @@ namespace VzEmulator.Debugger
             }
         }
 
+        //Turning the disk's turning off stands the platter still and puts the rotation onto
+        //the head's arm instead, so the drive still reads as at work.
+        private void spinCheckBox_CheckedChanged(object sender, EventArgs e)
+        {
+            ringView.Spinning = spinCheckBox.Checked;
+        }
+
         private void clearLogButton_Click(object sender, EventArgs e)
         {
             logLines.Clear();

@@ -59,6 +59,7 @@ namespace VzEmulator.Debugger
             this.logListBox = new System.Windows.Forms.ListBox();
             this.pauseCheckBox = new System.Windows.Forms.CheckBox();
             this.refreshOnWriteCheckBox = new System.Windows.Forms.CheckBox();
+            this.spinCheckBox = new System.Windows.Forms.CheckBox();
             this.clearLogButton = new System.Windows.Forms.Button();
             this.ringView = new VzEmulator.Debugger.TrackRingsView();
             this.topPanel.SuspendLayout();
@@ -354,6 +355,7 @@ namespace VzEmulator.Debugger
             this.bottomPanel.Controls.Add(this.logListBox);
             this.bottomPanel.Controls.Add(this.pauseCheckBox);
             this.bottomPanel.Controls.Add(this.refreshOnWriteCheckBox);
+            this.bottomPanel.Controls.Add(this.spinCheckBox);
             this.bottomPanel.Controls.Add(this.clearLogButton);
             this.bottomPanel.Dock = System.Windows.Forms.DockStyle.Bottom;
             this.bottomPanel.Location = new System.Drawing.Point(0, 576);
@@ -409,6 +411,20 @@ namespace VzEmulator.Debugger
             this.refreshOnWriteCheckBox.TabIndex = 3;
             this.refreshOnWriteCheckBox.Text = "Refresh on write";
             this.refreshOnWriteCheckBox.UseVisualStyleBackColor = true;
+            //
+            // spinCheckBox
+            //
+            this.spinCheckBox.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.spinCheckBox.AutoSize = true;
+            this.spinCheckBox.Checked = true;
+            this.spinCheckBox.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.spinCheckBox.Location = new System.Drawing.Point(852, 105);
+            this.spinCheckBox.Name = "spinCheckBox";
+            this.spinCheckBox.Size = new System.Drawing.Size(100, 24);
+            this.spinCheckBox.TabIndex = 4;
+            this.spinCheckBox.Text = "Disk spins";
+            this.spinCheckBox.UseVisualStyleBackColor = true;
+            this.spinCheckBox.CheckedChanged += new System.EventHandler(this.spinCheckBox_CheckedChanged);
             //
             // frmDriveWatcher
             //
@@ -466,6 +482,7 @@ namespace VzEmulator.Debugger
         private System.Windows.Forms.ListBox logListBox;
         private System.Windows.Forms.CheckBox pauseCheckBox;
         private System.Windows.Forms.CheckBox refreshOnWriteCheckBox;
+        private System.Windows.Forms.CheckBox spinCheckBox;
         private System.Windows.Forms.Button clearLogButton;
         private VzEmulator.Debugger.TrackRingsView ringView;
     }

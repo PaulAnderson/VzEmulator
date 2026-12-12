@@ -63,6 +63,7 @@ namespace VzEmulator.Debugger
         private DiskSectorScanner scanner;
         private int currentTrack = -1;
         private double rotationDegrees;
+        private bool spinning = true;
         private int headBytePosition;
         private RingColourMode colourMode = RingColourMode.DataDensity;
         private RingAlignmentMode alignmentMode = RingAlignmentMode.Aligned;
@@ -110,6 +111,15 @@ namespace VzEmulator.Debugger
             set { if (rotationDegrees != value) { rotationDegrees = value; Invalidate(); } }
         }
 
+        //Whether the platter is shown turning. On by default; when it is off the map stands
+        //still and the rotation moves to the head's arm instead, so the drive still reads as
+        //at work - a head walking the track is what the eye is really following.
+        public bool Spinning
+        {
+            get { return spinning; }
+            set { if (spinning != value) { spinning = value; Invalidate(); } }
+        }
+
         public int HeadBytePosition
         {
             get { return headBytePosition; }
@@ -155,10 +165,12 @@ namespace VzEmulator.Debugger
             if (mapBitmap != null)
             {
                 //Rotate the cached platter about its centre: the map is baked at rest, so
-                //the whole disk turns with one transform.
+                //the whole disk turns with one transform. With the spin off the platter is
+                //left standing and the turn is given to the arm instead.
                 var state = g.Save();
                 g.TranslateTransform(geometry.CentreX, geometry.CentreY);
-                g.RotateTransform((float)rotationDegrees);
+                if (spinning)
+                    g.RotateTransform((float)rotationDegrees);
                 g.DrawImage(mapBitmap, -geometry.CentreX, -geometry.CentreY);
                 g.Restore(state);
             }
@@ -349,12 +361,16 @@ namespace VzEmulator.Debugger
             widest = Math.Min(widest, 360f - 16f);   //keep a visible gap and a workable arc
 
             //The found sector that follows the gap opens at twelve o'clock, and the others
-            //step evenly clockwise from it.
+            //step evenly clockwise from it. The steps are counted round the circle in rank
+            //space before the turn, so the sectors that sit before the gap in the capture's
+            //own order wrap on past the last one - turning a negative multiple of the step
+            //would fling them to the far side of the circle and open a hole wherever the
+            //capture's revolution happened to start.
             float arc = 360f - widest;
             float step = arc / found.Count;
             int lead = (gapBefore + 1) % found.Count;
             for (int i = 0; i < found.Count; i++)
-                layout.Starts[found[i]] = TurnedToNorth((i - lead) * step);
+                layout.Starts[found[i]] = TurnedToNorth(((i - lead + found.Count) % found.Count) * step);
 
             //The ones that were not found keep their slot's order, squeezed into the arc in
             //proportion to where the aligned layout would have put them and turned the same
@@ -560,7 +576,7 @@ namespace VzEmulator.Debugger
             {
                 using (var brush = new SolidBrush(Color.FromArgb(70, 70, 80)))
                     g.FillEllipse(brush, geometry.CentreX - hubRadius, geometry.CentreY - hubRadius, hubRadius * 2, hubRadius * 2);
-                var holeAngle = (float)(rotationDegrees * Math.PI / 180.0);
+                var holeAngle = (float)((spinning ? rotationDegrees : 0.0) * Math.PI / 180.0);
                 var holeX = geometry.CentreX + hubRadius * 0.5f * (float)Math.Sin(holeAngle);
                 var holeY = geometry.CentreY - hubRadius * 0.5f * (float)Math.Cos(holeAngle);
                 using (var brush = new SolidBrush(BackColor))
@@ -585,16 +601,23 @@ namespace VzEmulator.Debugger
                 }
             }
 
-            //The head's arm: fixed at six o'clock the way the drive's own head is, with the
-            //disk turning beneath it, and a dot on the track the head is reading or writing.
+            //The head's arm: while the disk spins it is fixed at six o'clock the way the
+            //drive's own head is, with the disk turning beneath it; with the spin off the arm
+            //takes the disk's rotation and walks round the platter instead. Either way a dot
+            //marks the track the head is reading or writing.
             float armTip = geometry.OuterRadius + 8f;
+            var armAngle = (float)((spinning ? 180.0 : rotationDegrees) * Math.PI / 180.0);
+            float armX = geometry.CentreX + armTip * (float)Math.Sin(armAngle);
+            float armY = geometry.CentreY - armTip * (float)Math.Cos(armAngle);
             using (var pen = new Pen(Color.FromArgb(130, 130, 138), 2f))
-                g.DrawLine(pen, geometry.CentreX, geometry.CentreY, geometry.CentreX, geometry.CentreY + armTip);
+                g.DrawLine(pen, geometry.CentreX, geometry.CentreY, armX, armY);
             if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
             {
                 float midRadius = MidRadiusOf(geometry, currentTrack);
+                float dotX = geometry.CentreX + midRadius * (float)Math.Sin(armAngle);
+                float dotY = geometry.CentreY - midRadius * (float)Math.Cos(armAngle);
                 using (var brush = new SolidBrush(Color.FromArgb(220, 50, 50)))
-                    g.FillEllipse(brush, geometry.CentreX - 3f, geometry.CentreY + midRadius - 3f, 6f, 6f);
+                    g.FillEllipse(brush, dotX - 3f, dotY - 3f, 6f, 6f);
             }
 
             //Track numbers down twelve o'clock, on small chips so they read over the rings.
@@ -661,8 +684,9 @@ namespace VzEmulator.Debugger
                 return false;
 
             //Turn the pointer back past the disk's rotation to the angle it sits at on the
-            //platter, physical degrees from twelve o'clock.
-            var angle = (float)(Math.Atan2(dy, dx) * 180 / Math.PI) + 90f - (float)rotationDegrees;
+            //platter, physical degrees from twelve o'clock. With the spin off the platter
+            //stands still, so there is no rotation to turn back through.
+            var angle = (float)(Math.Atan2(dy, dx) * 180 / Math.PI) + 90f - (spinning ? (float)rotationDegrees : 0f);
             angle = ((angle % 360f) + 360f) % 360f;
 
             slot = (int)(angle / SectorSpan);
@@ -671,15 +695,17 @@ namespace VzEmulator.Debugger
             TrackLayout layout;
             if (trackLayouts.TryGetValue(track, out layout))
             {
-                //In original positions the wedges sit wherever the flux put them, so the
-                //sector is the one whose start is nearest the pointer's angle.
+                //The wedges sit where their starts put them, so the sector under the pointer
+                //is the one whose wedge it fell inside: the last start at or before its
+                //angle, wrapping past twelve o'clock - not merely the nearest start, which
+                //would hand out the neighbour whenever the click sat past a wedge's middle.
                 float best = float.MaxValue;
                 for (int s = 0; s < DiskSectorScanner.SectorsPerTrack; s++)
                 {
-                    var delta = ((layout.Starts[s] - angle) % 360 + 540) % 360 - 180;
-                    if (Math.Abs(delta) < best)
+                    var delta = (angle - layout.Starts[s] + 360f) % 360f;
+                    if (delta < best)
                     {
-                        best = Math.Abs(delta);
+                        best = delta;
                         slot = s;
                     }
                 }
