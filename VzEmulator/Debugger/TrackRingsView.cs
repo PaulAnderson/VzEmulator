@@ -1,0 +1,558 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using VzEmulator.Peripherals;
+
+namespace VzEmulator.Debugger
+{
+    //What the rings colour each sector by: its fill state, the bytes it holds, or the file
+    //that claims it.
+    public enum RingColourMode
+    {
+        //One flat colour per fill state, the same picture the track strip tells.
+        FillState,
+        //A heat map of each sector's data bytes, from navy through violet to amber.
+        DataDensity,
+        //One colour per file from the directory, and a warning colour for data no file
+        //claims.
+        Files,
+    }
+
+    //Whether a sector is drawn where the .dsk slot says it is, or where the capture's flux
+    //actually placed it. A disk built by the emulator or converted from a flat file puts
+    //every sector in the same slot on every track, so the two agree; a flux capture may
+    //not.
+    public enum RingAlignmentMode
+    {
+        //Every sector in its .dsk slot, sector 0 at twelve o'clock.
+        Aligned,
+        //Each sector at the angle its IDAM was actually found at on the captured flux.
+        OriginalPositions,
+    }
+
+    //The whole disk as forty concentric rings, one per track, each ring divided into its
+    //sixteen sectors like the wheel it grew from - but all forty tracks visible at once,
+    //turning together, with the head's arm across them.
+    //
+    //The map of the platter is expensive to draw (every sector's data sampled, every flux
+    //track's IDAM positions decoded) and changes only when the medium or a write does, so
+    //it is rendered once into a bitmap and rebuilt when the scanner's version, the colour
+    //mode, the alignment mode or the size changes. Each animation frame just rotates that
+    //bitmap and draws the moving parts - the head, the highlighted current track, the hub -
+    //over it.
+    public class TrackRingsView : Control
+    {
+        private const float SectorSpan = 22.5f;     // one slot of a track, in degrees
+        private const float GapDegrees = 1.2f;      // the dark line between wedges
+        private const int EdgeMargin = 16;          // room for labels around the platter
+        private const int TrackLabelEvery = 5;      // print a track number this often
+        private const int DataLevelSteps = 16;      // quantisation of the data heat ramp
+
+        private DiskSectorScanner scanner;
+        private int currentTrack = -1;
+        private double rotationDegrees;
+        private int headBytePosition;
+        private RingColourMode colourMode = RingColourMode.DataDensity;
+        private RingAlignmentMode alignmentMode = RingAlignmentMode.Aligned;
+
+        //The cached picture of the platter and what it was drawn from.
+        private Bitmap mapBitmap;
+        private int cachedScanVersion = int.MinValue;
+        private Size cachedSize;
+        private RingColourMode cachedColourMode;
+        private RingAlignmentMode cachedAlignmentMode;
+        private readonly Dictionary<int, TrackLayout> trackLayouts = new Dictionary<int, TrackLayout>();
+        private readonly Pen[] dataLevelPens = new Pen[DataLevelSteps];
+        private Color[] dataLevelColours = new Color[DataLevelSteps];
+
+        private readonly ToolTip hoverTip = new ToolTip();
+        private readonly Font smallFont;
+
+        public TrackRingsView()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = SystemColors.Control;
+            smallFont = new Font(Font.FontFamily, 6.5f);
+            for (int i = 0; i < dataLevelPens.Length; i++)
+                dataLevelPens[i] = new Pen(Color.Black, 1f);
+        }
+
+        public DiskSectorScanner Scanner
+        {
+            get { return scanner; }
+            set { scanner = value; Invalidate(); }
+        }
+
+        public int CurrentTrack
+        {
+            get { return currentTrack; }
+            set { if (currentTrack != value) { currentTrack = value; Invalidate(); } }
+        }
+
+        public double RotationDegrees
+        {
+            get { return rotationDegrees; }
+            set { if (rotationDegrees != value) { rotationDegrees = value; Invalidate(); } }
+        }
+
+        public int HeadBytePosition
+        {
+            get { return headBytePosition; }
+            set { if (headBytePosition != value) { headBytePosition = value; Invalidate(); } }
+        }
+
+        public RingColourMode ColourMode
+        {
+            get { return colourMode; }
+            set { if (colourMode != value) { colourMode = value; Invalidate(); } }
+        }
+
+        public RingAlignmentMode AlignmentMode
+        {
+            get { return alignmentMode; }
+            set { if (alignmentMode != value) { alignmentMode = value; Invalidate(); } }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+
+            if (scanner == null)
+                return;
+            var geometry = GeometryOf();
+            if (MapIsStale())
+                RebuildMap();
+            if (mapBitmap != null)
+            {
+                //Rotate the cached platter about its centre: the map is baked at rest, so
+                //the whole disk turns with one transform.
+                var state = g.Save();
+                g.TranslateTransform(geometry.CentreX, geometry.CentreY);
+                g.RotateTransform((float)rotationDegrees);
+                g.DrawImage(mapBitmap, -geometry.CentreX, -geometry.CentreY);
+                g.Restore(state);
+            }
+            DrawOverlays(g, geometry);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            UpdateHoverTip(e.Location);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hoverTip.RemoveAll();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (mapBitmap != null) mapBitmap.Dispose();
+                hoverTip.Dispose();
+                smallFont.Dispose();
+                foreach (var pen in dataLevelPens) pen.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        //Where the rings sit: track 0 innermost, its ring the thinnest band, the outer edge
+        //kept clear of the control's bounds for the labels.
+        private Geometry GeometryOf()
+        {
+            float outer = Math.Min(ClientSize.Width, ClientSize.Height) / 2f - EdgeMargin;
+            if (outer < 20)
+                outer = 20;
+            return new Geometry
+            {
+                CentreX = ClientSize.Width / 2f,
+                CentreY = ClientSize.Height / 2f,
+                OuterRadius = outer,
+                InnerRadius = outer * 0.30f,
+                Thickness = (outer - outer * 0.30f) / DiskSectorScanner.TrackCount,
+            };
+        }
+
+        private bool MapIsStale()
+        {
+            return mapBitmap == null
+                | cachedScanVersion != scanner.ScanVersion
+                | cachedSize != ClientSize
+                | cachedColourMode != colourMode
+                | cachedAlignmentMode != alignmentMode;
+        }
+
+        //Render the platter's forty rings into the cached bitmap, and remember what they
+        //were rendered from so staleness can be spotted.
+        private void RebuildMap()
+        {
+            cachedSize = ClientSize;
+            cachedColourMode = colourMode;
+            cachedAlignmentMode = alignmentMode;
+            cachedScanVersion = scanner.ScanVersion;
+
+            if (mapBitmap != null)
+            {
+                mapBitmap.Dispose();
+                mapBitmap = null;
+            }
+            if (ClientSize.Width < 4 | ClientSize.Height < 4)
+                return;
+            mapBitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
+
+            var geometry = GeometryOf();
+            var flux = scanner.Medium as FluxDisk;
+            BuildLayouts(flux);
+            BuildDataRamp();
+            var fileColours = BuildFileColours();
+
+            using (var g = Graphics.FromImage(mapBitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                for (int track = 0; track < DiskSectorScanner.TrackCount; track++)
+                    DrawTrackRings(g, geometry, track, fileColours);
+            }
+        }
+
+        //The resting angle of every slot, per track: slot times the span in the aligned
+        //mode, or the angle each sector's IDAM was found at on the captured flux in the
+        //original-positions mode, falling back to aligned wherever the capture has nothing
+        //to say.
+        private void BuildLayouts(FluxDisk flux)
+        {
+            trackLayouts.Clear();
+            for (int track = 0; track < DiskSectorScanner.TrackCount; track++)
+            {
+                var layout = new TrackLayout();
+                for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                    layout.Starts[slot] = slot * SectorSpan;
+
+                if (alignmentMode == RingAlignmentMode.OriginalPositions && flux != null)
+                {
+                    var offsets = flux.SectorIdamOffsets(track);
+                    int bitCount = flux.RevolutionBitCount(track);
+                    if (offsets != null && bitCount > 0)
+                    {
+                        for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                        {
+                            int sector = Disk.SectorOfSlot(slot);
+                            if (sector < 0 || sector >= offsets.Length || offsets[sector] < 0)
+                                continue;
+                            layout.Starts[slot] = offsets[sector] * 360f / bitCount;
+                        }
+                    }
+                }
+                trackLayouts[track] = layout;
+            }
+        }
+
+        //The heat ramp, quantised to a handful of pens so drawing a sector's data is a
+        //loop over cheap compares rather than a pen per pixel.
+        private void BuildDataRamp()
+        {
+            for (int i = 0; i < DataLevelSteps; i++)
+            {
+                dataLevelColours[i] = DiskVisuals.DataValueColour((i + 1) * 255 / DataLevelSteps);
+                dataLevelPens[i].Color = dataLevelColours[i];
+            }
+        }
+
+        //One colour per directory file, spread around the hue wheel by the golden angle so
+        //neighbouring files never sit close in colour.
+        private Dictionary<string, Color> BuildFileColours()
+        {
+            var colours = new Dictionary<string, Color>();
+            foreach (var file in scanner.Files)
+            {
+                if (!colours.ContainsKey(file.Name))
+                    colours[file.Name] = DiskVisuals.FileHueColour(colours.Count);
+            }
+            return colours;
+        }
+
+        private void DrawTrackRings(Graphics g, Geometry geometry, int track, Dictionary<string, Color> fileColours)
+        {
+            float midRadius = geometry.InnerRadius + geometry.Thickness * (track + 0.5f);
+            var ringBounds = new RectangleF(geometry.CentreX - midRadius, geometry.CentreY - midRadius,
+                midRadius * 2, midRadius * 2);
+            TrackLayout layout;
+            if (!trackLayouts.TryGetValue(track, out layout))
+                layout = new TrackLayout();
+
+            //The wedge is the ring minus the gap either side; at the smallest window sizes
+            //a ring is a pixel wide, so the pen keeps a usable minimum.
+            using (var wedgePen = new Pen(Color.FromArgb(50, 50, 55), Math.Max(0.6f, geometry.Thickness - 0.7f)))
+            {
+                wedgePen.StartCap = LineCap.Flat;
+                wedgePen.EndCap = LineCap.Flat;
+                //Blank wedges first: in the original-positions mode a written sector can
+                //sit at an angle a blank slot's kept-aligned wedge also covers, and the
+                //sector must survive on top of the fiction underneath it.
+                for (int pass = 0; pass < 2; pass++)
+                    for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                    {
+                        var state = scanner.StateOf(track, slot);
+                        if ((state == SectorFillState.Blank) != (pass == 0))
+                            continue;
+                        //The map is baked at rest: physical angle minus ninety puts twelve
+                        //o'clock at the top of GDI's angle scale.
+                        float start = layout.Starts[slot] - 90f + GapDegrees / 2;
+                        wedgePen.Color = SectorColour(track, slot, state, fileColours);
+                        g.DrawArc(wedgePen, ringBounds, start, SectorSpan - GapDegrees);
+                    }
+                //The data lines go over every wedge, so no later slot's wedge can cut
+                //an earlier slot's data in half.
+                if (colourMode == RingColourMode.DataDensity)
+                    for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                    {
+                        var state = scanner.StateOf(track, slot);
+                        if (state != SectorFillState.Formatted & state != SectorFillState.Written)
+                            continue;
+                        DrawDataPixels(g, geometry, track, slot, midRadius, layout.Starts[slot]);
+                    }
+            }
+        }
+
+        private Color SectorColour(int track, int slot, SectorFillState state, Dictionary<string, Color> fileColours)
+        {
+            switch (colourMode)
+            {
+                case RingColourMode.FillState:
+                    return DiskVisuals.ColourOf(state);
+
+                case RingColourMode.Files:
+                    //Track 0 is the file system's own home: directory and bitmap, not files.
+                    if (track == 0)
+                        return Color.FromArgb(96, 96, 116);
+                    string name = scanner.FileOf(track, slot);
+                    if (name != null)
+                    {
+                        Color colour;
+                        if (fileColours.TryGetValue(name, out colour))
+                            return colour;
+                    }
+                    //Data the directory does not claim - lost sectors, scratch space, or a
+                    //disk whose file system was never written.
+                    if (state == SectorFillState.Written)
+                        return Color.FromArgb(232, 140, 48);
+                    return DiskVisuals.ColourOf(state);
+
+                default:
+                    return DiskVisuals.ColourOf(state);
+            }
+        }
+
+        //A sector's data as radial lines: one sample every couple of pixels of arc, up to
+        //the hundred and twenty-eight bytes there are, each coloured by what the byte holds.
+        //Zero bytes draw nothing, so the state's own colour shows through for the gaps.
+        private void DrawDataPixels(Graphics g, Geometry geometry, int track, int slot, float midRadius, float startAngle)
+        {
+            if (geometry.Thickness < 2.4f)
+                return;                             // too thin a ring to sample inside
+            var data = scanner.SectorDataOf(track, slot);
+            float arcLength = (float)(2 * Math.PI * midRadius) * (SectorSpan - GapDegrees) / 360f;
+            int samples = (int)(arcLength / 2.2f);
+            if (samples < 4) samples = 4;
+            if (samples > 128) samples = 128;
+
+            float inner = geometry.InnerRadius + geometry.Thickness * track + 0.8f;
+            float outer = inner + geometry.Thickness - 1.6f;
+            float step = (SectorSpan - GapDegrees) / samples;
+            for (int level = 0; level < DataLevelSteps; level++)
+            {
+                //Not a using: the pens belong to the view and outlive every map rebuild -
+                //disposing one here would leave the next rebuild drawing with a dead pen.
+                var pen = dataLevelPens[level];
+                {
+                    for (int i = 0; i < samples; i++)
+                    {
+                        int value = data[i * 128 / samples];
+                        int levelOfValue = (value - 1) * DataLevelSteps / 255;
+                        if (value <= 0 || levelOfValue != level)
+                            continue;
+                        float angle = (startAngle + (i + 0.5f) * step - 90f) * (float)Math.PI / 180f;
+                        float x1 = geometry.CentreX + inner * (float)Math.Cos(angle);
+                        float y1 = geometry.CentreY + inner * (float)Math.Sin(angle);
+                        float x2 = geometry.CentreX + outer * (float)Math.Cos(angle);
+                        float y2 = geometry.CentreY + outer * (float)Math.Sin(angle);
+                        g.DrawLine(pen,x1,y1,x2,y2);
+                    }
+                }
+            }
+        }
+
+        //Everything that moves or changes independently of the platter's own picture: the
+        //head's arm, the current track's outline, the hub, the track numbers and the
+        //density legend.
+        private void DrawOverlays(Graphics g, Geometry geometry)
+        {
+            //The hub, with the track the head is on.
+            float hubRadius = geometry.InnerRadius - 6f;
+            if (hubRadius > 8)
+            {
+                using (var brush = new SolidBrush(Color.FromArgb(70, 70, 80)))
+                    g.FillEllipse(brush, geometry.CentreX - hubRadius, geometry.CentreY - hubRadius, hubRadius * 2, hubRadius * 2);
+                DrawCentreText(g, "T" + Math.Max(currentTrack, 0), Color.White, 9f);
+            }
+
+            //The current track, outlined where its ring begins and ends.
+            if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
+            {
+                float midRadius = geometry.InnerRadius + geometry.Thickness * (currentTrack + 0.5f);
+                using (var pen = new Pen(Color.FromArgb(190, 40, 40, 40), 1.6f))
+                {
+                    g.DrawEllipse(pen, geometry.CentreX - midRadius - geometry.Thickness / 2 + 0.8f,
+                        geometry.CentreY - midRadius - geometry.Thickness / 2 + 0.8f,
+                        (midRadius + geometry.Thickness / 2 - 0.8f) * 2,
+                        (midRadius + geometry.Thickness / 2 - 0.8f) * 2);
+                    g.DrawEllipse(pen, geometry.CentreX - midRadius + geometry.Thickness / 2 - 0.8f,
+                        geometry.CentreY - midRadius + geometry.Thickness / 2 - 0.8f,
+                        (midRadius - geometry.Thickness / 2 + 0.8f) * 2,
+                        (midRadius - geometry.Thickness / 2 + 0.8f) * 2);
+                }
+            }
+
+            //The head's arm: where the head sits on the disk, turned to where the disk has
+            //since carried it, with a dot on the track it is reading or writing.
+            float headAngle = (float)(headBytePosition * 360.0 / DiskSectorScanner.TrackLength - 90 + rotationDegrees)
+                * (float)Math.PI / 180f;
+            float armTip = geometry.OuterRadius + 8f;
+            var tipX = geometry.CentreX + armTip * (float)Math.Cos(headAngle);
+            var tipY = geometry.CentreY + armTip * (float)Math.Sin(headAngle);
+            using (var pen = new Pen(Color.FromArgb(130, 130, 138), 2f))
+                g.DrawLine(pen, geometry.CentreX, geometry.CentreY, tipX, tipY);
+            if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
+            {
+                float midRadius = geometry.InnerRadius + geometry.Thickness * (currentTrack + 0.5f);
+                var dotX = geometry.CentreX + midRadius * (float)Math.Cos(headAngle);
+                var dotY = geometry.CentreY + midRadius * (float)Math.Sin(headAngle);
+                using (var brush = new SolidBrush(Color.FromArgb(220, 50, 50)))
+                    g.FillEllipse(brush, dotX - 3f, dotY - 3f, 6f, 6f);
+            }
+
+            //Track numbers down twelve o'clock, on small chips so they read over the rings.
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                for (int track = 0; track < DiskSectorScanner.TrackCount; track += TrackLabelEvery)
+                {
+                    float midRadius = geometry.InnerRadius + geometry.Thickness * (track + 0.5f);
+                    var label = track.ToString();
+                    var size = g.MeasureString(label, smallFont);
+                    var chip = new RectangleF(geometry.CentreX - size.Width / 2 - 2, geometry.CentreY - midRadius - size.Height / 2 - 1,
+                        size.Width + 4, size.Height + 2);
+                    using (var brush = new SolidBrush(Color.FromArgb(235, 240, 240, 240)))
+                        g.FillRectangle(brush, chip);
+                    using (var brush = new SolidBrush(Color.FromArgb(90, 90, 95)))
+                        g.DrawString(label, smallFont, brush, chip, format);
+                }
+            }
+
+            //The data-density legend, only where its colours are actually in use.
+            if (colourMode == RingColourMode.DataDensity)
+            {
+                var bar = new Rectangle(10, ClientSize.Height - 26, 110, 10);
+                using (var brush = new LinearGradientBrush(bar, dataLevelColours[0], dataLevelColours[DataLevelSteps - 1],
+                    LinearGradientMode.Horizontal))
+                    g.FillRectangle(brush, bar);
+                using (var pen = new Pen(Color.FromArgb(120, 120, 125)))
+                    g.DrawRectangle(pen, bar);
+                using (var brush = new SolidBrush(Color.FromArgb(90, 90, 95)))
+                {
+                    g.DrawString("00", smallFont, brush, bar.X, bar.Y + bar.Height + 1);
+                    g.DrawString("FF", smallFont, brush, bar.Right - 14, bar.Y + bar.Height + 1);
+                }
+            }
+        }
+
+        private void DrawCentreText(Graphics g, string text, Color colour, float emSize)
+        {
+            using (var font = new Font(Font.FontFamily, emSize, FontStyle.Bold))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var brush = new SolidBrush(colour))
+            {
+                var box = new RectangleF(0, 0, ClientSize.Width, ClientSize.Height);
+                g.DrawString(text, font, brush, box, format);
+            }
+        }
+
+        //What the pointer is over: the track under its distance from the hub, the sector
+        //under its angle turned back past the rotation, and what the scanner knows about
+        //the pair.
+        private void UpdateHoverTip(Point location)
+        {
+            if (scanner == null)
+            {
+                hoverTip.RemoveAll();
+                return;
+            }
+            var geometry = GeometryOf();
+            var dx = location.X - geometry.CentreX;
+            var dy = location.Y - geometry.CentreY;
+            var radius = (float)Math.Sqrt(dx * dx + dy * dy);
+            int track = (int)((radius - geometry.InnerRadius) / geometry.Thickness);
+            if (track < 0 | track >= DiskSectorScanner.TrackCount)
+            {
+                hoverTip.RemoveAll();
+                return;
+            }
+
+            //Turn the pointer back past the disk's rotation to the angle it sits at on the
+            //platter, physical degrees from twelve o'clock.
+            var angle = (float)(Math.Atan2(dy, dx) * 180 / Math.PI) + 90f - (float)rotationDegrees;
+            angle = ((angle % 360f) + 360f) % 360f;
+
+            TrackLayout layout;
+            int slot = (int)(angle / SectorSpan);
+            if (slot < 0) slot = 0;
+            if (slot >= DiskSectorScanner.SectorsPerTrack) slot = DiskSectorScanner.SectorsPerTrack - 1;
+            if (trackLayouts.TryGetValue(track, out layout))
+            {
+                //In original positions the wedges sit wherever the flux put them, so the
+                //sector is the one whose start is nearest the pointer's angle.
+                float best = float.MaxValue;
+                for (int s = 0; s < DiskSectorScanner.SectorsPerTrack; s++)
+                {
+                    var delta = ((layout.Starts[s] - angle) % 360 + 540) % 360 - 180;
+                    if (Math.Abs(delta) < best)
+                    {
+                        best = Math.Abs(delta);
+                        slot = s;
+                    }
+                }
+            }
+
+            var state = scanner.StateOf(track, slot);
+            var text = new System.Text.StringBuilder("T" + track + " S" + Disk.SectorOfSlot(slot) + " - " + state);
+            string file = scanner.FileOf(track, slot);
+            if (file != null)
+                text.Append(" - ").Append(file);
+            else if (state == SectorFillState.Written & colourMode == RingColourMode.Files)
+                text.Append(" - no file claims this data");
+            hoverTip.Show(text.ToString(), this, location.X + 14, location.Y + 14);
+        }
+
+        //The platter's geometry: centre, outer and inner radii, and one track's thickness.
+        private struct Geometry
+        {
+            public float CentreX;
+            public float CentreY;
+            public float OuterRadius;
+            public float InnerRadius;
+            public float Thickness;
+        }
+
+        //Where each sector of a track rests, in physical degrees from twelve o'clock.
+        private class TrackLayout
+        {
+            public readonly float[] Starts = new float[DiskSectorScanner.SectorsPerTrack];
+        }
+    }
+}

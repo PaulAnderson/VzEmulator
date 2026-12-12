@@ -57,6 +57,8 @@ namespace VzEmulator.Peripherals
         public int PositionsCaptured { get; }
 
         private TrackFlux[] positionFlux;
+        private readonly Dictionary<int, int[]> idamOffsets = new Dictionary<int, int[]>();
+        private readonly Dictionary<int, int> idamBitCounts = new Dictionary<int, int>();
 
         public struct TrackFlux
         {
@@ -191,7 +193,10 @@ namespace VzEmulator.Peripherals
 
         //The fixed-window pass: collect every candidate the zoned decoders can verify, then
         //choose the winner per sector. An empty result means the windows saw no sector of this
-        //track at all, which happens for a capture written from a .dsk.
+        //track at all: the zoned decoder emits one bit per non-window interval, a lossy run-
+        //length view of the flux, and a capture whose cells are written clean - one made from a
+        //.dsk by DiskConverter - produces output in which no sync can appear, leaving every
+        //sector to the slicer.
         private Dictionary<byte, byte[]> CollectZonedSectors(int position, TrackFlux flux)
         {
             int wantTrack = position / 2;
@@ -889,6 +894,111 @@ namespace VzEmulator.Peripherals
         public byte[] PositionCells(int position)
         {
             return DecodePosition(position);
+        }
+
+        //Where each sector's IDAM actually sits on a captured track: the bit offset of its
+        //sync byte from the start of a revolution, counted in the sliced cell bits the sector
+        //recovery reads from, so the offsets and RevolutionBitCount share one scale. The
+        //decoded view normalises every sector into its .dsk slot, so this is the only way to
+        //see where a capture really placed them. Null when the track holds no flux left to
+        //place a sector from - an overwritten track, or one no pass found an IDAM in - leaving
+        //the caller to fall back to the normalised layout. The capture never changes under a
+        //medium, so a track's answer is kept for the view's next repaint.
+        public int[] SectorIdamOffsets(int track)
+        {
+            if (track < 0 | track >= Tracks)
+                return null;
+            int[] cached;
+            if (idamOffsets.TryGetValue(track, out cached))
+                return cached;
+            var offsets = ScanIdamOffsets(track);
+            idamOffsets[track] = offsets;
+            return offsets;
+        }
+
+        //The first revolution of a capture, sliced under every threshold setting in order of
+        //trust. The setting that locates the most IDAMs wins, and the length of the bits it
+        //sliced to is kept beside its offsets: slice lengths vary between settings, so the
+        //scale the angles are read against has to be the winner's own.
+        private int[] ScanIdamOffsets(int track)
+        {
+            var flux = positionFlux[track * 2];
+            if (flux.fluxSuperseded | flux.revolutionValues.Count == 0)
+                return null;
+            int[] intervals = flux.revolutionValues[0];
+            int duration = flux.revolutionDurations.Count > 0 ? flux.revolutionDurations[0] : 0;
+            int[] best = null;
+            sbyte[] bestBits = null;
+            int bestFound = 0;
+            foreach (var setting in SlicerSweep)
+            {
+                var bits = SliceIntervals(intervals, duration, setting.Scale, setting.CdRatio);
+                var offsets = new int[SectorCountPerTrack];
+                for (int i = 0; i < offsets.Length; i++)
+                    offsets[i] = -1;
+                int found = CountIdamOffsets(bits, track, offsets);
+                if (found > bestFound)
+                {
+                    bestFound = found;
+                    best = offsets;
+                    bestBits = bits;
+                }
+                if (bestFound >= SectorCountPerTrack)
+                    break;
+            }
+            if (best == null)
+                return null;
+            idamBitCounts[track] = bestBits.Length;
+            return best;
+        }
+
+        //The offset of each IDAM whose header verifies, written into the offsets array by
+        //sector: the sync matched as the 32-bit pattern it is, with the same error allowance
+        //the recovery pass uses, and the track, sector and header checksum all verified. A
+        //sector already placed keeps its first reading.
+        private static int CountIdamOffsets(sbyte[] bits, int track, int[] offsets)
+        {
+            int found = 0;
+            uint win = 0;
+            int n = bits.Length;
+            for (int i = 0; i < n - 24; i++)
+            {
+                win = ((win << 1) | (uint)(bits[i] == 1 ? 1 : 0)) & 0xFFFFFFFF;
+                if (i < 31 | HammingDistance(win ^ IdamSyncInt) > SyncErrorAllowance)
+                    continue;
+                int pos = i + 1;
+                int trk = ReadStrict(bits, pos);
+                int sec = ReadStrict(bits, pos + 8);
+                int hdrChk = ReadStrict(bits, pos + 16);
+                if (trk != track | sec < 0 | sec >= SectorCountPerTrack | hdrChk != ((trk + sec) & 0xFF))
+                    continue;
+                if (offsets[sec] < 0)
+                {
+                    offsets[sec] = i - 31;
+                    found++;
+                }
+            }
+            return found;
+        }
+
+        //The length of a revolution of a track in decoded bits, the scale SectorIdamOffsets
+        //reads against. Zero when the track holds no flux.
+        public int RevolutionBitCount(int track)
+        {
+            if (track < 0 | track >= Tracks)
+                return 0;
+            int count;
+            if (idamBitCounts.TryGetValue(track, out count))
+                return count;
+            var flux = positionFlux[track * 2];
+            if (flux.revolutionValues.Count > 0)
+            {
+                var setting = SlicerSweep[0];
+                return SliceIntervals(flux.revolutionValues[0],
+                    flux.revolutionDurations.Count > 0 ? flux.revolutionDurations[0] : 0,
+                    setting.Scale, setting.CdRatio).Length;
+            }
+            return flux.fluxValues.Length;
         }
 
         public bool TransitionAt(int position, int cell)

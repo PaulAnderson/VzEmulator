@@ -36,9 +36,15 @@ namespace VzEmulator.Debugger
             this.trackCaptionLabel = new System.Windows.Forms.Label();
             this.headTrackLabel = new System.Windows.Forms.Label();
             this.spinLabel = new System.Windows.Forms.Label();
+            this.colourCaptionLabel = new System.Windows.Forms.Label();
+            this.colourModeComboBox = new System.Windows.Forms.ComboBox();
+            this.alignCaptionLabel = new System.Windows.Forms.Label();
+            this.alignModeComboBox = new System.Windows.Forms.ComboBox();
             this.rightPanel = new System.Windows.Forms.Panel();
             this.tracksCaptionLabel = new System.Windows.Forms.Label();
             this.trackStrip = new VzEmulator.Debugger.TrackStrip();
+            this.filesCaptionLabel = new System.Windows.Forms.Label();
+            this.fileLegendListBox = new System.Windows.Forms.ListBox();
             this.lastCommandLabel = new System.Windows.Forms.Label();
             this.legendBlank = new System.Windows.Forms.Panel();
             this.legendBlankLabel = new System.Windows.Forms.Label();
@@ -52,25 +58,27 @@ namespace VzEmulator.Debugger
             this.logListBox = new System.Windows.Forms.ListBox();
             this.pauseCheckBox = new System.Windows.Forms.CheckBox();
             this.clearLogButton = new System.Windows.Forms.Button();
-            this.wheelPanel = new VzEmulator.Debugger.SectorWheel();
+            this.ringView = new VzEmulator.Debugger.TrackRingsView();
             this.topPanel.SuspendLayout();
             this.rightPanel.SuspendLayout();
             this.bottomPanel.SuspendLayout();
             this.SuspendLayout();
             //
-            // wheelPanel
+            // ringView
             //
-            this.wheelPanel.Dock = System.Windows.Forms.DockStyle.Fill;
-            this.wheelPanel.Location = new System.Drawing.Point(0, 34);
-            this.wheelPanel.Name = "wheelPanel";
-            this.wheelPanel.Size = new System.Drawing.Size(744, 542);
-            this.wheelPanel.TabIndex = 0;
+            this.ringView.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.ringView.Location = new System.Drawing.Point(0, 64);
+            this.ringView.Name = "ringView";
+            this.ringView.Size = new System.Drawing.Size(744, 512);
+            this.ringView.TabIndex = 0;
             //
             // rightPanel
             //
             this.rightPanel.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
             this.rightPanel.Controls.Add(this.tracksCaptionLabel);
             this.rightPanel.Controls.Add(this.trackStrip);
+            this.rightPanel.Controls.Add(this.filesCaptionLabel);
+            this.rightPanel.Controls.Add(this.fileLegendListBox);
             this.rightPanel.Controls.Add(this.lastCommandLabel);
             this.rightPanel.Controls.Add(this.legendBlank);
             this.rightPanel.Controls.Add(this.legendBlankLabel);
@@ -81,9 +89,9 @@ namespace VzEmulator.Debugger
             this.rightPanel.Controls.Add(this.legendDamaged);
             this.rightPanel.Controls.Add(this.legendDamagedLabel);
             this.rightPanel.Dock = System.Windows.Forms.DockStyle.Right;
-            this.rightPanel.Location = new System.Drawing.Point(744, 34);
+            this.rightPanel.Location = new System.Drawing.Point(744, 64);
             this.rightPanel.Name = "rightPanel";
-            this.rightPanel.Size = new System.Drawing.Size(246, 542);
+            this.rightPanel.Size = new System.Drawing.Size(246, 512);
             this.rightPanel.TabIndex = 1;
             //
             // tracksCaptionLabel
@@ -102,13 +110,33 @@ namespace VzEmulator.Debugger
             this.trackStrip.Size = new System.Drawing.Size(228, 46);
             this.trackStrip.TabIndex = 1;
             //
+            // filesCaptionLabel
+            //
+            this.filesCaptionLabel.AutoSize = true;
+            this.filesCaptionLabel.Location = new System.Drawing.Point(9, 84);
+            this.filesCaptionLabel.Name = "filesCaptionLabel";
+            this.filesCaptionLabel.Size = new System.Drawing.Size(34, 20);
+            this.filesCaptionLabel.TabIndex = 2;
+            this.filesCaptionLabel.Text = "Files";
+            //
+            // fileLegendListBox
+            //
+            this.fileLegendListBox.Font = new System.Drawing.Font("Consolas", 8F);
+            this.fileLegendListBox.HorizontalScrollbar = true;
+            this.fileLegendListBox.ItemHeight = 13;
+            this.fileLegendListBox.Location = new System.Drawing.Point(9, 108);
+            this.fileLegendListBox.Name = "fileLegendListBox";
+            this.fileLegendListBox.Size = new System.Drawing.Size(228, 329);
+            this.fileLegendListBox.TabIndex = 3;
+            this.fileLegendListBox.Visible = false;
+            //
             // legendBlank
             //
             this.legendBlank.BackColor = System.Drawing.Color.FromArgb(240, 240, 240);
             this.legendBlank.Location = new System.Drawing.Point(9, 452);
             this.legendBlank.Name = "legendBlank";
             this.legendBlank.Size = new System.Drawing.Size(14, 14);
-            this.legendBlank.TabIndex = 2;
+            this.legendBlank.TabIndex = 4;
             //
             // legendBlankLabel
             //
@@ -116,7 +144,7 @@ namespace VzEmulator.Debugger
             this.legendBlankLabel.Location = new System.Drawing.Point(29, 452);
             this.legendBlankLabel.Name = "legendBlankLabel";
             this.legendBlankLabel.Size = new System.Drawing.Size(48, 20);
-            this.legendBlankLabel.TabIndex = 3;
+            this.legendBlankLabel.TabIndex = 5;
             this.legendBlankLabel.Text = "Blank";
             //
             // legendFormatted
@@ -125,7 +153,7 @@ namespace VzEmulator.Debugger
             this.legendFormatted.Location = new System.Drawing.Point(89, 452);
             this.legendFormatted.Name = "legendFormatted";
             this.legendFormatted.Size = new System.Drawing.Size(14, 14);
-            this.legendFormatted.TabIndex = 4;
+            this.legendFormatted.TabIndex = 6;
             //
             // legendFormattedLabel
             //
@@ -133,7 +161,7 @@ namespace VzEmulator.Debugger
             this.legendFormattedLabel.Location = new System.Drawing.Point(109, 452);
             this.legendFormattedLabel.Name = "legendFormattedLabel";
             this.legendFormattedLabel.Size = new System.Drawing.Size(79, 20);
-            this.legendFormattedLabel.TabIndex = 5;
+            this.legendFormattedLabel.TabIndex = 7;
             this.legendFormattedLabel.Text = "Formatted";
             //
             // legendWritten
@@ -142,7 +170,7 @@ namespace VzEmulator.Debugger
             this.legendWritten.Location = new System.Drawing.Point(9, 476);
             this.legendWritten.Name = "legendWritten";
             this.legendWritten.Size = new System.Drawing.Size(14, 14);
-            this.legendWritten.TabIndex = 6;
+            this.legendWritten.TabIndex = 8;
             //
             // legendWrittenLabel
             //
@@ -150,7 +178,7 @@ namespace VzEmulator.Debugger
             this.legendWrittenLabel.Location = new System.Drawing.Point(29, 476);
             this.legendWrittenLabel.Name = "legendWrittenLabel";
             this.legendWrittenLabel.Size = new System.Drawing.Size(64, 20);
-            this.legendWrittenLabel.TabIndex = 7;
+            this.legendWrittenLabel.TabIndex = 9;
             this.legendWrittenLabel.Text = "Written";
             //
             // legendDamaged
@@ -159,7 +187,7 @@ namespace VzEmulator.Debugger
             this.legendDamaged.Location = new System.Drawing.Point(89, 476);
             this.legendDamaged.Name = "legendDamaged";
             this.legendDamaged.Size = new System.Drawing.Size(14, 14);
-            this.legendDamaged.TabIndex = 8;
+            this.legendDamaged.TabIndex = 10;
             //
             // legendDamagedLabel
             //
@@ -167,7 +195,7 @@ namespace VzEmulator.Debugger
             this.legendDamagedLabel.Location = new System.Drawing.Point(109, 476);
             this.legendDamagedLabel.Name = "legendDamagedLabel";
             this.legendDamagedLabel.Size = new System.Drawing.Size(73, 20);
-            this.legendDamagedLabel.TabIndex = 9;
+            this.legendDamagedLabel.TabIndex = 11;
             this.legendDamagedLabel.Text = "Damaged";
             //
             // lastCommandLabel
@@ -175,7 +203,7 @@ namespace VzEmulator.Debugger
             this.lastCommandLabel.Location = new System.Drawing.Point(9, 500);
             this.lastCommandLabel.Name = "lastCommandLabel";
             this.lastCommandLabel.Size = new System.Drawing.Size(228, 36);
-            this.lastCommandLabel.TabIndex = 10;
+            this.lastCommandLabel.TabIndex = 12;
             this.lastCommandLabel.Text = "(no command yet)";
             this.lastCommandLabel.TextAlign = System.Drawing.ContentAlignment.TopLeft;
             //
@@ -188,10 +216,14 @@ namespace VzEmulator.Debugger
             this.topPanel.Controls.Add(this.trackCaptionLabel);
             this.topPanel.Controls.Add(this.headTrackLabel);
             this.topPanel.Controls.Add(this.spinLabel);
+            this.topPanel.Controls.Add(this.colourCaptionLabel);
+            this.topPanel.Controls.Add(this.colourModeComboBox);
+            this.topPanel.Controls.Add(this.alignCaptionLabel);
+            this.topPanel.Controls.Add(this.alignModeComboBox);
             this.topPanel.Dock = System.Windows.Forms.DockStyle.Top;
             this.topPanel.Location = new System.Drawing.Point(0, 0);
             this.topPanel.Name = "topPanel";
-            this.topPanel.Size = new System.Drawing.Size(990, 34);
+            this.topPanel.Size = new System.Drawing.Size(990, 64);
             this.topPanel.TabIndex = 2;
             //
             // imageCaptionLabel
@@ -258,6 +290,51 @@ namespace VzEmulator.Debugger
             this.spinLabel.TabIndex = 6;
             this.spinLabel.Text = "Idle";
             //
+            // colourCaptionLabel
+            //
+            this.colourCaptionLabel.AutoSize = true;
+            this.colourCaptionLabel.Location = new System.Drawing.Point(9, 38);
+            this.colourCaptionLabel.Name = "colourCaptionLabel";
+            this.colourCaptionLabel.Size = new System.Drawing.Size(50, 20);
+            this.colourCaptionLabel.TabIndex = 7;
+            this.colourCaptionLabel.Text = "Colour:";
+            //
+            // colourModeComboBox
+            //
+            this.colourModeComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.colourModeComboBox.FormattingEnabled = true;
+            this.colourModeComboBox.Items.AddRange(new object[] {
+            "Fill state",
+            "Data density",
+            "Files"});
+            this.colourModeComboBox.Location = new System.Drawing.Point(65, 34);
+            this.colourModeComboBox.Name = "colourModeComboBox";
+            this.colourModeComboBox.Size = new System.Drawing.Size(121, 28);
+            this.colourModeComboBox.TabIndex = 8;
+            this.colourModeComboBox.SelectedIndexChanged += new System.EventHandler(this.colourModeComboBox_SelectedIndexChanged);
+            //
+            // alignCaptionLabel
+            //
+            this.alignCaptionLabel.AutoSize = true;
+            this.alignCaptionLabel.Location = new System.Drawing.Point(216, 38);
+            this.alignCaptionLabel.Name = "alignCaptionLabel";
+            this.alignCaptionLabel.Size = new System.Drawing.Size(63, 20);
+            this.alignCaptionLabel.TabIndex = 9;
+            this.alignCaptionLabel.Text = "Sectors:";
+            //
+            // alignModeComboBox
+            //
+            this.alignModeComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.alignModeComboBox.FormattingEnabled = true;
+            this.alignModeComboBox.Items.AddRange(new object[] {
+            "Aligned",
+            "Original positions"});
+            this.alignModeComboBox.Location = new System.Drawing.Point(285, 34);
+            this.alignModeComboBox.Name = "alignModeComboBox";
+            this.alignModeComboBox.Size = new System.Drawing.Size(141, 28);
+            this.alignModeComboBox.TabIndex = 10;
+            this.alignModeComboBox.SelectedIndexChanged += new System.EventHandler(this.alignModeComboBox_SelectedIndexChanged);
+            //
             // bottomPanel
             //
             this.bottomPanel.Controls.Add(this.logListBox);
@@ -310,7 +387,7 @@ namespace VzEmulator.Debugger
             this.AutoScaleDimensions = new System.Drawing.SizeF(9F, 20F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(990, 726);
-            this.Controls.Add(this.wheelPanel);
+            this.Controls.Add(this.ringView);
             this.Controls.Add(this.rightPanel);
             this.Controls.Add(this.bottomPanel);
             this.Controls.Add(this.topPanel);
@@ -338,9 +415,15 @@ namespace VzEmulator.Debugger
         private System.Windows.Forms.Label trackCaptionLabel;
         private System.Windows.Forms.Label headTrackLabel;
         private System.Windows.Forms.Label spinLabel;
+        private System.Windows.Forms.Label colourCaptionLabel;
+        private System.Windows.Forms.ComboBox colourModeComboBox;
+        private System.Windows.Forms.Label alignCaptionLabel;
+        private System.Windows.Forms.ComboBox alignModeComboBox;
         private System.Windows.Forms.Panel rightPanel;
         private System.Windows.Forms.Label tracksCaptionLabel;
         private VzEmulator.Debugger.TrackStrip trackStrip;
+        private System.Windows.Forms.Label filesCaptionLabel;
+        private System.Windows.Forms.ListBox fileLegendListBox;
         private System.Windows.Forms.Label lastCommandLabel;
         private System.Windows.Forms.Panel legendBlank;
         private System.Windows.Forms.Label legendBlankLabel;
@@ -354,6 +437,6 @@ namespace VzEmulator.Debugger
         private System.Windows.Forms.ListBox logListBox;
         private System.Windows.Forms.CheckBox pauseCheckBox;
         private System.Windows.Forms.Button clearLogButton;
-        private VzEmulator.Debugger.SectorWheel wheelPanel;
+        private VzEmulator.Debugger.TrackRingsView ringView;
     }
 }

@@ -5,123 +5,16 @@ using VzEmulator.Peripherals;
 
 namespace VzEmulator.Debugger
 {
-    //The disk itself, drawn the way a sector map shows it: one revolution of a track split
-    //into its sixteen sectors, the head arm pointing at where on the track the drive is,
-    //and each wedge coloured by what the scanner found in that sector. The wheel turns at
-    //the display rate; the arm's angle comes from the byte position the drive is really at.
-    public class SectorWheel : Control
+    //The colours the disk views share, one per fill state, so the ring map and the track
+    //strip paint the same picture of the same sector.
+    public static class DiskVisuals
     {
         public static readonly Color BlankColour = Color.FromArgb(240, 240, 240);
         public static readonly Color FormattedColour = Color.FromArgb(173, 208, 240);
         public static readonly Color WrittenColour = Color.FromArgb(120, 190, 120);
         public static readonly Color DamagedColour = Color.FromArgb(224, 100, 100);
 
-        private const int DegreesPerSlot = 360 / DiskSectorScanner.SectorsPerTrack;
-        private const double GapDegrees = 1.5;      // the visual gap between wedges
-
-        private DiskSectorScanner scanner;
-        private int currentTrack;
-        private int headBytePosition;
-        private double rotationDegrees;
-
-        public SectorWheel()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
-                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = SystemColors.Control;
-        }
-
-        public DiskSectorScanner Scanner
-        {
-            get { return scanner; }
-            set { scanner = value; Invalidate(); }
-        }
-
-        public int CurrentTrack
-        {
-            get { return currentTrack; }
-            set { if (currentTrack != value) { currentTrack = value; Invalidate(); } }
-        }
-
-        public int HeadBytePosition
-        {
-            get { return headBytePosition; }
-            set { if (headBytePosition != value) { headBytePosition = value; Invalidate(); } }
-        }
-
-        public double RotationDegrees
-        {
-            get { return rotationDegrees; }
-            set { rotationDegrees = value; Invalidate(); }
-        }
-
-        //The slot the head is over right now, so it can be picked out of the wheel.
-        public int HeadSlot
-        {
-            get { return headBytePosition / DiskSectorScanner.SectorSlotLength; }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(BackColor);
-
-            float size = Math.Min(Width, Height);
-            float outerRadius = size / 2f - 14;
-            float innerRadius = outerRadius * 0.30f;
-            var centre = new PointF(Width / 2f, Height / 2f);
-
-            //The wedge geometry is passed as plain floats: the framework assemblies in use
-            //have the coordinate overloads of FillPie and DrawPie but not their
-            //RectangleF ones.
-            float wedgeX = centre.X - outerRadius;
-            float wedgeY = centre.Y - outerRadius;
-            float wedgeSize = outerRadius * 2;
-            for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
-            {
-                var state = scanner == null ? SectorFillState.Blank : scanner.StateOf(currentTrack, slot);
-                float start = (float)(rotationDegrees + slot * DegreesPerSlot + GapDegrees / 2 - 90);
-                float sweep = DegreesPerSlot - (float)GapDegrees;
-                using (var brush = new SolidBrush(ColourOf(state)))
-                    g.FillPie(brush, wedgeX, wedgeY, wedgeSize, wedgeSize, start, sweep);
-                using (var pen = new Pen(Color.FromArgb(70, 70, 70)))
-                    g.DrawPie(pen, wedgeX, wedgeY, wedgeSize, wedgeSize, start, sweep);
-
-                //The sector number sits at the middle of its wedge, upright whichever way
-                //the wheel is turned.
-                float midAngle = (float)(rotationDegrees + (slot + 0.5) * DegreesPerSlot - 90) * (float)Math.PI / 180f;
-                float labelRadius = (innerRadius + outerRadius) / 2f;
-                float labelX = centre.X + labelRadius * (float)Math.Cos(midAngle);
-                float labelY = centre.Y + labelRadius * (float)Math.Sin(midAngle);
-                string label = Disk.SectorOfSlot(slot).ToString();
-                using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                    g.DrawString(label, Font, Brushes.Black, labelX, labelY, format);
-
-                if (slot == HeadSlot)
-                {
-                    using (var pen = new Pen(Color.FromArgb(30, 30, 120), 2.5f))
-                        g.DrawPie(pen, wedgeX, wedgeY, wedgeSize, wedgeSize, start, sweep);
-                }
-            }
-
-            //The hub, with the track number in it.
-            using (var brush = new SolidBrush(Color.FromArgb(60, 60, 60)))
-                g.FillEllipse(brush, centre.X - innerRadius, centre.Y - innerRadius, innerRadius * 2, innerRadius * 2);
-            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-                g.DrawString("T" + currentTrack, Font, Brushes.White, centre, format);
-
-            //The head arm, pointing at the byte the drive is reading or writing.
-            double armAngle = (rotationDegrees + headBytePosition * 360.0 / DiskSectorScanner.TrackLength - 90)
-                * Math.PI / 180.0;
-            float armX = (float)(centre.X + (outerRadius + 8) * Math.Cos(armAngle));
-            float armY = (float)(centre.Y + (outerRadius + 8) * Math.Sin(armAngle));
-            using (var pen = new Pen(Color.FromArgb(40, 40, 40), 3))
-                g.DrawLine(pen, centre.X, centre.Y, armX, armY);
-            using (var brush = new SolidBrush(Color.FromArgb(200, 40, 40)))
-                g.FillRectangle(brush, armX - 4, armY - 4, 8, 8);
-        }
-
+        //The colour of a sector's fill state.
         public static Color ColourOf(SectorFillState state)
         {
             switch (state)
@@ -132,10 +25,67 @@ namespace VzEmulator.Debugger
                 default: return BlankColour;
             }
         }
+
+        //The data-density colouring of the ring map: one byte's value becomes a colour on
+        //a cool-to-warm ramp, from deep navy through violet to amber, so a sector reads as
+        //a heat map of what its data area holds rather than a single flat colour. Zero
+        //bytes are left out - the state's own colour shows through for them.
+        public static Color DataValueColour(int value)
+        {
+            if (value <= 0)
+                return BlankColour;
+            //Two linear runs: navy to violet over 1..128, violet to amber over 128..255.
+            int r, g, b;
+            if (value <= 128)
+            {
+                int u = value - 1;                       // 0..127
+                r = 40 + (150 - 40) * u / 127;
+                g = 60;
+                b = 120 + (140 - 120) * u / 127;
+            }
+            else
+            {
+                int u = value - 128;                     // 0..127
+                r = 150 + (230 - 150) * u / 127;
+                g = 60 + (170 - 60) * u / 127;
+                b = 140 + (60 - 140) * u / 127;
+            }
+            return Color.FromArgb(r, g, b);
+        }
+
+        //The colour of the n-th file the directory claims: hues spread around the wheel by
+        //the golden angle, so file colours stay apart however many there are.
+        public static Color FileHueColour(int index)
+        {
+            return HsvToRgb((index * 137.508f) % 360f, 0.55f, 0.80f);
+        }
+
+        //Hue, saturation and value (0..360, 0..1, 0..1) as a colour, the conversion written
+        //out rather than leaning on a library helper.
+        private static Color HsvToRgb(float hue, float saturation, float value)
+        {
+            float sectorF = hue / 60f;
+            int sector = (int)sectorF;
+            float f = sectorF - sector;
+            float p = value * (1 - saturation);
+            float q = value * (1 - saturation * f);
+            float t = value * (1 - saturation * (1 - f));
+            float r, g, b;
+            switch (sector % 6)
+            {
+                case 0: r = value; g = t; b = p; break;
+                case 1: r = q; g = value; b = p; break;
+                case 2: r = p; g = value; b = t; break;
+                case 3: r = p; g = q; b = value; break;
+                case 4: r = t; g = p; b = value; break;
+                default: r = value; g = p; b = q; break;
+            }
+            return Color.FromArgb((int)(r * 255), (int)(g * 255), (int)(b * 255));
+        }
     }
 
     //The forty tracks of the disk as a strip: how far each has been written to, and where
-    //the head is. Drawn under the wheel so the track count reads at a glance.
+    //the head is. Drawn beside the ring map so the track count reads at a glance.
     public class TrackStrip : Control
     {
         private const int TrackCellHeight = 22;
@@ -176,8 +126,8 @@ namespace VzEmulator.Debugger
                 var cell = new RectangleF(track * cellWidth, stripTop, cellWidth - 1, TrackCellHeight);
                 bool hasRecords = scanner != null && scanner.TrackHasRecords(track);
                 bool hasData = scanner != null && scanner.TrackHasData(track);
-                using (var brush = new SolidBrush(hasData ? SectorWheel.WrittenColour
-                    : hasRecords ? SectorWheel.FormattedColour : SectorWheel.BlankColour))
+                using (var brush = new SolidBrush(hasData ? DiskVisuals.WrittenColour
+                    : hasRecords ? DiskVisuals.FormattedColour : DiskVisuals.BlankColour))
                     g.FillRectangle(brush, cell);
                 using (var pen = new Pen(Color.FromArgb(120, 120, 120)))
                     g.DrawRectangle(pen, cell.X, cell.Y, cell.Width, cell.Height);

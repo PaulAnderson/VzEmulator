@@ -6,11 +6,11 @@ using VzEmulator.Peripherals;
 
 namespace VzEmulator.Debugger
 {
-    //A picture of the drive while it works: the wheel is one track of the disk, the arm is
-    //where the head is, the strip on the right is all forty tracks, and the log below is
-    //what the drive has been told to do. Everything here is fed by the machine's own drive
-    //events and by the live state on IDrive, so the picture tracks the emulation rather than
-    //standing in for it.
+    //A picture of the drive while it works: the platter is all forty tracks as concentric
+    //rings, the arm is where the head is, the strip on the right repeats the track count at
+    //a glance, and the log below is what the drive has been told to do. Everything here is
+    //fed by the machine's own drive events and by the live state on IDrive, so the picture
+    //tracks the emulation rather than standing in for it.
     public partial class frmDriveWatcher : Form, IDriveWatcher
     {
         //The wheel turns at the display rate while the drive is busy, and stands still with
@@ -24,6 +24,7 @@ namespace VzEmulator.Debugger
 
         private readonly DiskSectorScanner scanner = new DiskSectorScanner();
         private readonly List<string> logLines = new List<string>();
+        private readonly List<Color> fileLegendColours = new List<Color>();
         private readonly Timer animationTimer;
         private double rotationDegrees;
         private string displayedImageName;
@@ -33,8 +34,14 @@ namespace VzEmulator.Debugger
         public frmDriveWatcher()
         {
             InitializeComponent();
-            wheelPanel.Scanner = scanner;
+            ringView.Scanner = scanner;
             trackStrip.Scanner = scanner;
+            fileLegendListBox.DrawMode = DrawMode.OwnerDrawFixed;
+            fileLegendListBox.DrawItem += fileLegendListBox_DrawItem;
+            //Setting the combos here fires their change handlers, which is what puts the
+            //first colour and alignment modes onto the ring view.
+            colourModeComboBox.SelectedIndex = 1;
+            alignModeComboBox.SelectedIndex = 0;
             animationTimer = new Timer { Interval = PollIntervalMs };
             animationTimer.Tick += AnimationTimerTick;
             animationTimer.Start();
@@ -80,7 +87,7 @@ namespace VzEmulator.Debugger
                         + HexPreview(changeData.bytesWritten));
                     //What was written has changed the picture of that sector.
                     scanner.Invalidate();
-                    wheelPanel.Invalidate();
+                    ringView.Invalidate();
                     trackStrip.Invalidate();
                     break;
                 case DriveStatusChangeType.ActiveDriveChanged:
@@ -114,21 +121,96 @@ namespace VzEmulator.Debugger
                 {
                     displayedMedia = media;
                     scanner.Scan(media);
-                    wheelPanel.Invalidate();
+                    ringView.Invalidate();
                     trackStrip.Invalidate();
+                    UpdateFileLegend();
                 }
 
                 var track = drive.CurrentHeadTrack;
-                wheelPanel.CurrentTrack = track;
+                ringView.CurrentTrack = track;
                 trackStrip.CurrentTrack = track;
-                wheelPanel.RotationDegrees = rotationDegrees;
-                wheelPanel.HeadBytePosition = drive.HeadBytePosition;
+                ringView.RotationDegrees = rotationDegrees;
+                ringView.HeadBytePosition = drive.HeadBytePosition;
                 headTrackLabel.Text = track.ToString();
                 driveLabel.Text = "D" + (drive.ActiveDriveNumber + 1);
             }
 
             spinLabel.Text = active ? "Spinning" : "Idle";
             spinLabel.ForeColor = active ? Color.Green : Color.DimGray;
+        }
+
+        private void colourModeComboBox_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            switch (colourModeComboBox.SelectedIndex)
+            {
+                case 0:
+                    ringView.ColourMode = RingColourMode.FillState;
+                    break;
+                case 2:
+                    ringView.ColourMode = RingColourMode.Files;
+                    break;
+                default:
+                    ringView.ColourMode = RingColourMode.DataDensity;
+                    break;
+            }
+            UpdateFileLegend();
+        }
+
+        private void alignModeComboBox_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            ringView.AlignmentMode = alignModeComboBox.SelectedIndex == 1
+                ? RingAlignmentMode.OriginalPositions
+                : RingAlignmentMode.Aligned;
+        }
+
+        //The list of files the directory claims, each with the colour the rings paint it in
+        //and the sectors its chain reached. Shown only in the Files colour mode, where it
+        //is the key to the platter.
+        private void UpdateFileLegend()
+        {
+            fileLegendListBox.Items.Clear();
+            fileLegendColours.Clear();
+            if (colourModeComboBox.SelectedIndex != 2)
+            {
+                fileLegendListBox.Visible = false;
+                return;
+            }
+            fileLegendListBox.Visible = true;
+
+            if (scanner.Files.Count == 0)
+            {
+                fileLegendListBox.Items.Add("(no CP/M-DOS directory)");
+                fileLegendColours.Add(Color.FromArgb(120, 120, 128));
+                return;
+            }
+            var colourByName = new Dictionary<string, Color>();
+            foreach (var file in scanner.Files)
+            {
+                Color colour;
+                if (!colourByName.TryGetValue(file.Name, out colour))
+                {
+                    colour = DiskVisuals.FileHueColour(colourByName.Count);
+                    colourByName[file.Name] = colour;
+                }
+                fileLegendListBox.Items.Add(string.Format("{0,-9} T{1,2} S{2,2} ({3})",
+                    file.Name, file.StartTrack, file.StartSector, file.SectorCount));
+                fileLegendColours.Add(colour);
+            }
+        }
+
+        private void fileLegendListBox_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= fileLegendListBox.Items.Count)
+                return;
+            e.DrawBackground();
+            var swatch = new Rectangle(e.Bounds.Left + 2, e.Bounds.Top + (e.Bounds.Height - 10) / 2, 10, 10);
+            using (var brush = new SolidBrush(fileLegendColours[e.Index]))
+                e.Graphics.FillRectangle(brush, swatch);
+            using (var pen = new Pen(Color.FromArgb(90, 90, 95)))
+                e.Graphics.DrawRectangle(pen, swatch);
+            using (var format = new StringFormat { LineAlignment = StringAlignment.Center })
+                e.Graphics.DrawString(fileLegendListBox.Items[e.Index].ToString(), e.Font, Brushes.Black,
+                    new RectangleF(swatch.Right + 4, e.Bounds.Top, e.Bounds.Width - swatch.Right - 6, e.Bounds.Height), format);
         }
 
         //A short hex taste of what was written, so the log shows the bytes and not just their
