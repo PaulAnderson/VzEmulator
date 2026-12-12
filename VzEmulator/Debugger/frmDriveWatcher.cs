@@ -39,6 +39,7 @@ namespace VzEmulator.Debugger
             trackStrip.Scanner = scanner;
             fileLegendListBox.DrawMode = DrawMode.OwnerDrawFixed;
             fileLegendListBox.DrawItem += fileLegendListBox_DrawItem;
+            fileLegendListBox.SelectedIndexChanged += FileLegendListBox_SelectedIndexChanged;
             //Setting the combos here fires their change handlers, which is what puts the
             //first colour and alignment modes onto the ring view.
             colourModeComboBox.SelectedIndex = 1;
@@ -87,10 +88,15 @@ namespace VzEmulator.Debugger
                         + " " + (changeData.bytesWritten == null ? 0 : changeData.bytesWritten.Length)
                         + " bytes @ 0x" + changeData.DataLocation.ToString("X4")
                         + HexPreview(changeData.bytesWritten));
-                    //What was written has changed the picture of that sector.
-                    scanner.Invalidate();
-                    ringView.Invalidate();
-                    trackStrip.Invalidate();
+                    //What was written has changed the picture of that sector, so the
+                    //representation refreshes as the emulator writes - unless the option
+                    //below the log says to leave it be.
+                    if (refreshOnWriteCheckBox.Checked)
+                    {
+                        scanner.Invalidate();
+                        ringView.Invalidate();
+                        trackStrip.Invalidate();
+                    }
                     break;
                 case DriveStatusChangeType.ActiveDriveChanged:
                     AppendLog("SELECT D" + (changeData.DriveNumber + 1));
@@ -126,6 +132,7 @@ namespace VzEmulator.Debugger
                     ringView.Invalidate();
                     trackStrip.Invalidate();
                     UpdateFileLegend();
+                    UpdateRecordedRpmLabel();
                 }
 
                 var track = drive.CurrentHeadTrack;
@@ -163,9 +170,27 @@ namespace VzEmulator.Debugger
 
         private void alignModeComboBox_SelectedIndexChanged(object sender, EventArgs e)
         {
-            ringView.AlignmentMode = alignModeComboBox.SelectedIndex == 1
-                ? RingAlignmentMode.OriginalPositions
-                : RingAlignmentMode.Aligned;
+            switch (alignModeComboBox.SelectedIndex)
+            {
+                case 1:
+                    ringView.AlignmentMode = RingAlignmentMode.PseudoAligned;
+                    break;
+                case 2:
+                    ringView.AlignmentMode = RingAlignmentMode.OriginalPositions;
+                    break;
+                default:
+                    ringView.AlignmentMode = RingAlignmentMode.Aligned;
+                    break;
+            }
+        }
+
+        //Picking a file in the legend outlines the sectors it claims; clearing the pick, or
+        //rebuilding the list, lifts the outline.
+        private void FileLegendListBox_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            var index = fileLegendListBox.SelectedIndex;
+            ringView.HighlightedFile = index >= 0 & index < scanner.Files.Count
+                ? scanner.Files[index].Name : null;
         }
 
         //Clicking a sector opens its own 154 bytes - IDAM, data, checksum - in the memory
@@ -270,6 +295,56 @@ namespace VzEmulator.Debugger
             using (var format = new StringFormat { LineAlignment = StringAlignment.Center })
                 e.Graphics.DrawString(fileLegendListBox.Items[e.Index].ToString(), e.Font, Brushes.Black,
                     new RectangleF(swatch.Right + 4, e.Bounds.Top, e.Bounds.Width - swatch.Right - 6, e.Bounds.Height), format);
+        }
+
+        //The speed of the drive that recorded this image, estimated from the gap the
+        //formatter left behind: a drive spinning at this window's own reference rate lays its
+        //sixteen sectors around the whole track, so a narrower arc of sectors than the whole
+        //circle means the recording drive turned slower by the same proportion. Shown beside
+        //the sector modes when the capture has positions to measure it from, and blank
+        //otherwise - a converted flat image's sectors sit in their slots, as they should.
+        private void UpdateRecordedRpmLabel()
+        {
+            var estimate = EstimateRecordedRpm();
+            recordedRpmLabel.Text = estimate == null
+                ? ""
+                : string.Format("recorded at ~{0} rpm", (int)Math.Round(estimate.Value));
+        }
+
+        private double? EstimateRecordedRpm()
+        {
+            var flux = scanner.Medium as FluxDisk;
+            if (flux == null)
+                return null;
+            var gapSum = 0.0;
+            var measured = 0;
+            for (int track = 0; track < DiskSectorScanner.TrackCount; track++)
+            {
+                var offsets = flux.SectorIdamOffsets(track);
+                int bitCount = flux.RevolutionBitCount(track);
+                if (offsets == null | bitCount <= 0)
+                    continue;
+                var angles = new List<double>();
+                for (int sector = 0; sector < offsets.Length; sector++)
+                    if (offsets[sector] >= 0)
+                        angles.Add(offsets[sector] * 360.0 / bitCount);
+                if (angles.Count < 2)
+                    continue;
+                angles.Sort();
+                //The widest run of angles with no sector start in it: the white space the
+                //formatter's last sector left before the first began again.
+                var widest = 0.0;
+                for (int i = 0; i < angles.Count; i++)
+                {
+                    var to = i == angles.Count - 1 ? angles[0] + 360 : angles[i + 1];
+                    widest = Math.Max(widest, to - angles[i]);
+                }
+                gapSum += widest;
+                measured++;
+            }
+            if (measured == 0)
+                return null;
+            return Rpm * (360 - gapSum / measured) / 360.0;
         }
 
         //A short hex taste of what was written, so the log shows the bytes and not just their

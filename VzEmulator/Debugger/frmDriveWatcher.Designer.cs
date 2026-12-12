@@ -40,6 +40,7 @@ namespace VzEmulator.Debugger
             this.colourModeComboBox = new System.Windows.Forms.ComboBox();
             this.alignCaptionLabel = new System.Windows.Forms.Label();
             this.alignModeComboBox = new System.Windows.Forms.ComboBox();
+            this.recordedRpmLabel = new System.Windows.Forms.Label();
             this.rightPanel = new System.Windows.Forms.Panel();
             this.tracksCaptionLabel = new System.Windows.Forms.Label();
             this.trackStrip = new VzEmulator.Debugger.TrackStrip();
@@ -57,6 +58,7 @@ namespace VzEmulator.Debugger
             this.bottomPanel = new System.Windows.Forms.Panel();
             this.logListBox = new System.Windows.Forms.ListBox();
             this.pauseCheckBox = new System.Windows.Forms.CheckBox();
+            this.refreshOnWriteCheckBox = new System.Windows.Forms.CheckBox();
             this.clearLogButton = new System.Windows.Forms.Button();
             this.ringView = new VzEmulator.Debugger.TrackRingsView();
             this.topPanel.SuspendLayout();
@@ -220,6 +222,7 @@ namespace VzEmulator.Debugger
             this.topPanel.Controls.Add(this.colourModeComboBox);
             this.topPanel.Controls.Add(this.alignCaptionLabel);
             this.topPanel.Controls.Add(this.alignModeComboBox);
+            this.topPanel.Controls.Add(this.recordedRpmLabel);
             this.topPanel.Dock = System.Windows.Forms.DockStyle.Top;
             this.topPanel.Location = new System.Drawing.Point(0, 0);
             this.topPanel.Name = "topPanel";
@@ -329,6 +332,7 @@ namespace VzEmulator.Debugger
             this.alignModeComboBox.FormattingEnabled = true;
             this.alignModeComboBox.Items.AddRange(new object[] {
             "Aligned",
+            "Pseudo-aligned",
             "Original positions"});
             this.alignModeComboBox.Location = new System.Drawing.Point(285, 34);
             this.alignModeComboBox.Name = "alignModeComboBox";
@@ -336,10 +340,20 @@ namespace VzEmulator.Debugger
             this.alignModeComboBox.TabIndex = 10;
             this.alignModeComboBox.SelectedIndexChanged += new System.EventHandler(this.alignModeComboBox_SelectedIndexChanged);
             //
+            // recordedRpmLabel
+            //
+            this.recordedRpmLabel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.recordedRpmLabel.AutoSize = true;
+            this.recordedRpmLabel.Location = new System.Drawing.Point(878, 38);
+            this.recordedRpmLabel.Name = "recordedRpmLabel";
+            this.recordedRpmLabel.Size = new System.Drawing.Size(0, 20);
+            this.recordedRpmLabel.TabIndex = 11;
+            //
             // bottomPanel
             //
             this.bottomPanel.Controls.Add(this.logListBox);
             this.bottomPanel.Controls.Add(this.pauseCheckBox);
+            this.bottomPanel.Controls.Add(this.refreshOnWriteCheckBox);
             this.bottomPanel.Controls.Add(this.clearLogButton);
             this.bottomPanel.Dock = System.Windows.Forms.DockStyle.Bottom;
             this.bottomPanel.Location = new System.Drawing.Point(0, 576);
@@ -383,6 +397,19 @@ namespace VzEmulator.Debugger
             this.clearLogButton.UseVisualStyleBackColor = true;
             this.clearLogButton.Click += new System.EventHandler(this.clearLogButton_Click);
             //
+            // refreshOnWriteCheckBox
+            //
+            this.refreshOnWriteCheckBox.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.refreshOnWriteCheckBox.AutoSize = true;
+            this.refreshOnWriteCheckBox.Checked = true;
+            this.refreshOnWriteCheckBox.CheckState = System.Windows.Forms.CheckState.Checked;
+            this.refreshOnWriteCheckBox.Location = new System.Drawing.Point(852, 75);
+            this.refreshOnWriteCheckBox.Name = "refreshOnWriteCheckBox";
+            this.refreshOnWriteCheckBox.Size = new System.Drawing.Size(115, 24);
+            this.refreshOnWriteCheckBox.TabIndex = 3;
+            this.refreshOnWriteCheckBox.Text = "Refresh on write";
+            this.refreshOnWriteCheckBox.UseVisualStyleBackColor = true;
+            //
             // frmDriveWatcher
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(9F, 20F);
@@ -420,6 +447,7 @@ namespace VzEmulator.Debugger
         private System.Windows.Forms.ComboBox colourModeComboBox;
         private System.Windows.Forms.Label alignCaptionLabel;
         private System.Windows.Forms.ComboBox alignModeComboBox;
+        private System.Windows.Forms.Label recordedRpmLabel;
         private System.Windows.Forms.Panel rightPanel;
         private System.Windows.Forms.Label tracksCaptionLabel;
         private VzEmulator.Debugger.TrackStrip trackStrip;
@@ -437,6 +465,7 @@ namespace VzEmulator.Debugger
         private System.Windows.Forms.Panel bottomPanel;
         private System.Windows.Forms.ListBox logListBox;
         private System.Windows.Forms.CheckBox pauseCheckBox;
+        private System.Windows.Forms.CheckBox refreshOnWriteCheckBox;
         private System.Windows.Forms.Button clearLogButton;
         private VzEmulator.Debugger.TrackRingsView ringView;
     }

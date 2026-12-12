@@ -86,6 +86,7 @@
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
     <Compile Include="FolderDiskBuilder.cs" />
+    <Compile Include="VzExtractor.cs" />
     <Compile Include="Controls\OverlayPanel.cs">
       <SubType>Component</SubType>
     </Compile>
@@ -192,6 +193,11 @@
     </Compile>
     <Compile Include="Debugger\ExecutionProfiler.cs" />
     <Compile Include="Debugger\AddressLabels.cs" />
+    <Compile Include="Debugger\DiskSectorScanner.cs" />
+    <Compile Include="Debugger\DiskDriveVisuals.cs" />
+    <Compile Include="Debugger\TrackRingsView.cs">
+      <SubType>Component</SubType>
+    </Compile>
     <Compile Include="Debugger\Z80Disassembler.cs" />
     <Compile Include="Debugger\frmReferences.cs">
       <SubType>Form</SubType>

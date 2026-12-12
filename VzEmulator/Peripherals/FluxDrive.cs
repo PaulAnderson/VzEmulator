@@ -237,30 +237,46 @@ namespace VzEmulator.Peripherals
                 if (prevWriteEnable)
                 {
                     Console.WriteLine($"Flux Write {bytesWritten} to Track {diskCurrentTrack} end at byte {diskLocationOntrack / 8}");
-                    if (writeLog.Count == 140)
-                    {
-                        try
-                        {
-                            var writeEndPosition = (diskCurrentTrack * diskContent[activeDrive].TrackLength) + (diskLocationOntrack / 8);
-                            var sectorsWritten = ProbeSectors().FindSoftSectors(false, writeEndPosition - writeLog.Count - 15, writeEndPosition);
-                            var sector = sectorsWritten.First();
-                            Console.WriteLine($"Track {sector.trackNo} Sector {sector.sectorNo}");
-                            OnWrite(sector.trackNo, sector.sectorNo, writeLog.ToArray(), writeEndPosition - writeLog.Count);
-                        }
-                        catch { }
-                    }
+                    ReportWriteEnd(diskCurrentTrack, diskLocationOntrack / 8, writeLog);
                 }
             }
             prevWriteEnable = isWriteEnable;
         }
 
-        private Disk ProbeSectors()
+        //A write burst that has just ended, reported to anyone watching the drive. The burst
+        //carries the sector's own header, so the track and sector are read back out of what
+        //was written; where it does not - a partial burst, say - the slot the burst started
+        //in is the best guess the position gives. A burst spanning more than one sector is
+        //reported as its first, the same unfinished business it always was.
+        private void ReportWriteEnd(int track, int endPosition, List<byte> writeLog)
         {
-            //FindSoftSectors belongs to the sector-level Disk, so the decoded medium is handed
-            //to it to find what was written.
-            var probe = new Disk();
-            probe.SetContents(0, diskContent[activeDrive].DecodedContents);
-            return probe;
+            if (writeLog.Count == 0)
+                return;
+
+            var sectorTrack = track;
+            var sectorNo = 0;
+            var headerFound = false;
+            for (int i = 0; i + 5 < writeLog.Count; i++)
+            {
+                if (writeLog[i] == 0xFE & writeLog[i + 1] == 0xE7 & writeLog[i + 2] == 0x18 & writeLog[i + 3] == 0xC3)
+                {
+                    sectorTrack = writeLog[i + 4];
+                    sectorNo = writeLog[i + 5];
+                    headerFound = true;
+                    break;
+                }
+            }
+            if (!headerFound)
+            {
+                //A sector's slot is a hundred and fifty-four bytes of the track image.
+                var slot = (endPosition - writeLog.Count) / 154;
+                if (slot < 0 | slot >= 16) slot = 0;
+                sectorNo = Disk.SectorOfSlot(slot);
+            }
+            Console.WriteLine($"Track {sectorTrack} Sector {sectorNo}");
+
+            //log write event
+            OnWrite(sectorTrack, sectorNo, writeLog.ToArray(), endPosition - writeLog.Count);
         }
 
         //The stepper nibble the ROM writes to port 0x10 walks a Gray-code cycle. The ROM's own

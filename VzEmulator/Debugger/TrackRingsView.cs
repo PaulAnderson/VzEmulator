@@ -31,20 +31,27 @@ namespace VzEmulator.Debugger
     {
         //Every sector in its .dsk slot, sector 0 at twelve o'clock.
         Aligned,
+        //A pseudo-alignment: the white gap the formatter left between its last and its
+        //first sector is turned to twelve o'clock and the sectors that were found spread
+        //evenly across the arc that remains, so the capture's proportions show but the
+        //track reads as roughly aligned.
+        PseudoAligned,
         //Each sector at the angle its IDAM was actually found at on the captured flux.
         OriginalPositions,
     }
 
     //The whole disk as forty concentric rings, one per track, each ring divided into its
-    //sixteen sectors like the wheel it grew from - but all forty tracks visible at once,
-    //turning together, with the head's arm across them.
+    //sixteen sectors like the wheel it grew from - all forty tracks visible at once,
+    //turning together beneath the head, which stays fixed at the bottom of the platter the
+    //way the drive's own head does.
     //
     //The map of the platter is expensive to draw (every sector's data sampled, every flux
     //track's IDAM positions decoded) and changes only when the medium or a write does, so
     //it is rendered once into a bitmap and rebuilt when the scanner's version, the colour
     //mode, the alignment mode or the size changes. Each animation frame just rotates that
-    //bitmap and draws the moving parts - the head, the highlighted current track, the hub -
-    //over it.
+    //bitmap and draws over it the parts that do not turn with it - the head at six
+    //o'clock, the highlighted current track - and the parts that do - the hub's index
+    //hole.
     public class TrackRingsView : Control
     {
         private const float SectorSpan = 22.5f;     // one slot of a track, in degrees
@@ -59,6 +66,7 @@ namespace VzEmulator.Debugger
         private int headBytePosition;
         private RingColourMode colourMode = RingColourMode.DataDensity;
         private RingAlignmentMode alignmentMode = RingAlignmentMode.Aligned;
+        private string highlightedFile;
 
         //The cached picture of the platter and what it was drawn from.
         private Bitmap mapBitmap;
@@ -66,6 +74,7 @@ namespace VzEmulator.Debugger
         private Size cachedSize;
         private RingColourMode cachedColourMode;
         private RingAlignmentMode cachedAlignmentMode;
+        private string cachedHighlightedFile;
         private readonly Dictionary<int, TrackLayout> trackLayouts = new Dictionary<int, TrackLayout>();
         private readonly Pen[] dataLevelPens = new Pen[DataLevelSteps];
         private Color[] dataLevelColours = new Color[DataLevelSteps];
@@ -121,6 +130,15 @@ namespace VzEmulator.Debugger
         {
             get { return alignmentMode; }
             set { if (alignmentMode != value) { alignmentMode = value; Invalidate(); } }
+        }
+
+        //The file the watcher's legend has picked, if any: in the file colour modes its
+        //wedges get outlined, so the file's extent reads at a glance. Null when nothing is
+        //picked.
+        public string HighlightedFile
+        {
+            get { return highlightedFile; }
+            set { if (highlightedFile != value) { highlightedFile = value; Invalidate(); } }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -213,7 +231,8 @@ namespace VzEmulator.Debugger
                 | cachedScanVersion != scanner.ScanVersion
                 | cachedSize != ClientSize
                 | cachedColourMode != colourMode
-                | cachedAlignmentMode != alignmentMode;
+                | cachedAlignmentMode != alignmentMode
+                | cachedHighlightedFile != highlightedFile;
         }
 
         //Render the platter's forty rings into the cached bitmap, and remember what they
@@ -223,6 +242,7 @@ namespace VzEmulator.Debugger
             cachedSize = ClientSize;
             cachedColourMode = colourMode;
             cachedAlignmentMode = alignmentMode;
+            cachedHighlightedFile = highlightedFile;
             cachedScanVersion = scanner.ScanVersion;
 
             if (mapBitmap != null)
@@ -249,9 +269,10 @@ namespace VzEmulator.Debugger
         }
 
         //The resting angle of every slot, per track: slot times the span in the aligned
-        //mode, or the angle each sector's IDAM was found at on the captured flux in the
-        //original-positions mode, falling back to aligned wherever the capture has nothing
-        //to say.
+        //mode, the angle each sector's IDAM was found at on the captured flux in the
+        //original-positions mode, or the capture's sectors spread evenly into the arc its
+        //own gap leaves in the pseudo-aligned mode - falling back to aligned wherever the
+        //capture has nothing to say.
         private void BuildLayouts(FluxDisk flux)
         {
             trackLayouts.Clear();
@@ -261,23 +282,94 @@ namespace VzEmulator.Debugger
                 for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
                     layout.Starts[slot] = slot * SectorSpan;
 
-                if (alignmentMode == RingAlignmentMode.OriginalPositions && flux != null)
+                if (flux != null
+                    & (alignmentMode == RingAlignmentMode.OriginalPositions | alignmentMode == RingAlignmentMode.PseudoAligned))
                 {
                     var offsets = flux.SectorIdamOffsets(track);
                     int bitCount = flux.RevolutionBitCount(track);
-                    if (offsets != null && bitCount > 0)
+                    if (offsets != null & bitCount > 0)
                     {
+                        var captured = new float[DiskSectorScanner.SectorsPerTrack];
                         for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
                         {
                             int sector = Disk.SectorOfSlot(slot);
-                            if (sector < 0 || sector >= offsets.Length || offsets[sector] < 0)
-                                continue;
-                            layout.Starts[slot] = offsets[sector] * 360f / bitCount;
+                            captured[slot] = (sector >= 0 & sector < offsets.Length & offsets[sector] >= 0)
+                                ? offsets[sector] * 360f / bitCount : -1f;
+                        }
+
+                        if (alignmentMode == RingAlignmentMode.OriginalPositions)
+                        {
+                            for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                                if (captured[slot] >= 0f)
+                                    layout.Starts[slot] = captured[slot];
+                        }
+                        else
+                        {
+                            PseudoAlignTrack(layout, captured);
                         }
                     }
                 }
                 trackLayouts[track] = layout;
             }
+        }
+
+        //A pseudo-alignment of one track's wedge angles. The capture left a white gap where
+        //the formatter stopped short of a full revolution; rather than centre that gap on
+        //twelve o'clock, the track's leading edge - the sector that begins just after the
+        //gap - is turned to twelve, and the sectors that were found step evenly clockwise
+        //from there, so the track reads as roughly aligned while keeping the capture's own
+        //proportions. A sector that was not found keeps its slot's place in the order,
+        //squeezed into the arc by its aligned fraction and turned by the same amount.
+        private static void PseudoAlignTrack(TrackLayout layout, float[] captured)
+        {
+            var found = new List<int>();
+            for (int slot = 0; slot < captured.Length; slot++)
+                if (captured[slot] >= 0f)
+                    found.Add(slot);
+            if (found.Count < 2)
+                return;                     //nothing worth spreading - the aligned angles stand
+
+            //Order the found sectors by the angle they were recorded at.
+            found.Sort((a, b) => captured[a].CompareTo(captured[b]));
+
+            //The widest run of angles with no sector start in it - the formatter's gap - and
+            //which of the found sectors it comes after. That sector's leading edge is the
+            //track's leading edge.
+            float widest = 0f;
+            int gapBefore = found.Count - 1;
+            for (int i = 0; i < found.Count; i++)
+            {
+                var to = i == found.Count - 1 ? captured[found[0]] + 360f : captured[found[i + 1]];
+                if (to - captured[found[i]] > widest)
+                {
+                    widest = to - captured[found[i]];
+                    gapBefore = i;
+                }
+            }
+            widest = Math.Min(widest, 360f - 16f);   //keep a visible gap and a workable arc
+
+            //The found sector that follows the gap opens at twelve o'clock, and the others
+            //step evenly clockwise from it.
+            float arc = 360f - widest;
+            float step = arc / found.Count;
+            int lead = (gapBefore + 1) % found.Count;
+            for (int i = 0; i < found.Count; i++)
+                layout.Starts[found[i]] = TurnedToNorth((i - lead) * step);
+
+            //The ones that were not found keep their slot's order, squeezed into the arc in
+            //proportion to where the aligned layout would have put them and turned the same
+            //way, so they stay between the found sectors' angles.
+            for (int slot = 0; slot < captured.Length; slot++)
+                if (captured[slot] < 0f)
+                    layout.Starts[slot] = TurnedToNorth(slot * SectorSpan * arc / 360f - lead * step);
+        }
+
+        //An angle brought back into the first turn, so a start can be negative without
+        //confusing the wedge drawing or the click test.
+        private static float TurnedToNorth(float angle)
+        {
+            var turned = angle % 360f;
+            return turned < 0f ? turned + 360f : turned;
         }
 
         //The heat ramp, quantised to a handful of pens so drawing a sector's data is a
@@ -367,6 +459,21 @@ namespace VzEmulator.Debugger
                     }
                 }
             }
+
+            //A file picked from the legend gets a bright outline round every wedge it
+            //claims, so the file's extent reads at a glance in the file colour modes.
+            if (highlightedFile != null
+                & (colourMode == RingColourMode.Files | colourMode == RingColourMode.FilesAndData))
+            {
+                using (var highlightPen = new Pen(Color.White, 2.4f))
+                    for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                    {
+                        if (highlightedFile != scanner.FileOf(track, slot))
+                            continue;
+                        g.DrawArc(highlightPen, ringBounds, layout.Starts[slot] - 90f + GapDegrees / 2,
+                            SectorSpan - GapDegrees);
+                    }
+            }
         }
 
         private Color SectorColour(int track, int slot, SectorFillState state, Dictionary<string, Color> fileColours)
@@ -445,12 +552,19 @@ namespace VzEmulator.Debugger
         //density legend.
         private void DrawOverlays(Graphics g, Geometry geometry)
         {
-            //The hub, with the track the head is on.
-            float hubRadius = geometry.InnerRadius - 6f;
+            //The inner disk beyond the last track: the hub's disc, reaching in to where the
+            //rings end, and the index hole in it carried round by the disk's own turning,
+            //the way the hole on a real disk is.
+            float hubRadius = geometry.InnerRadius;
             if (hubRadius > 8)
             {
                 using (var brush = new SolidBrush(Color.FromArgb(70, 70, 80)))
                     g.FillEllipse(brush, geometry.CentreX - hubRadius, geometry.CentreY - hubRadius, hubRadius * 2, hubRadius * 2);
+                var holeAngle = (float)(rotationDegrees * Math.PI / 180.0);
+                var holeX = geometry.CentreX + hubRadius * 0.5f * (float)Math.Sin(holeAngle);
+                var holeY = geometry.CentreY - hubRadius * 0.5f * (float)Math.Cos(holeAngle);
+                using (var brush = new SolidBrush(BackColor))
+                    g.FillEllipse(brush, holeX - 4f, holeY - 4f, 8f, 8f);
                 DrawCentreText(g, "T" + Math.Max(currentTrack, 0), Color.White, 9f);
             }
 
@@ -471,22 +585,16 @@ namespace VzEmulator.Debugger
                 }
             }
 
-            //The head's arm: where the head sits on the disk, turned to where the disk has
-            //since carried it, with a dot on the track it is reading or writing.
-            float headAngle = (float)(headBytePosition * 360.0 / DiskSectorScanner.TrackLength - 90 + rotationDegrees)
-                * (float)Math.PI / 180f;
+            //The head's arm: fixed at six o'clock the way the drive's own head is, with the
+            //disk turning beneath it, and a dot on the track the head is reading or writing.
             float armTip = geometry.OuterRadius + 8f;
-            var tipX = geometry.CentreX + armTip * (float)Math.Cos(headAngle);
-            var tipY = geometry.CentreY + armTip * (float)Math.Sin(headAngle);
             using (var pen = new Pen(Color.FromArgb(130, 130, 138), 2f))
-                g.DrawLine(pen, geometry.CentreX, geometry.CentreY, tipX, tipY);
+                g.DrawLine(pen, geometry.CentreX, geometry.CentreY, geometry.CentreX, geometry.CentreY + armTip);
             if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
             {
                 float midRadius = MidRadiusOf(geometry, currentTrack);
-                var dotX = geometry.CentreX + midRadius * (float)Math.Cos(headAngle);
-                var dotY = geometry.CentreY + midRadius * (float)Math.Sin(headAngle);
                 using (var brush = new SolidBrush(Color.FromArgb(220, 50, 50)))
-                    g.FillEllipse(brush, dotX - 3f, dotY - 3f, 6f, 6f);
+                    g.FillEllipse(brush, geometry.CentreX - 3f, geometry.CentreY + midRadius - 3f, 6f, 6f);
             }
 
             //Track numbers down twelve o'clock, on small chips so they read over the rings.
