@@ -18,6 +18,9 @@ namespace VzEmulator.Debugger
         //One colour per file from the directory, and a warning colour for data no file
         //claims.
         Files,
+        //The file hues with the data heat map laid over the top, so both pictures read
+        //at once.
+        FilesAndData,
     }
 
     //Whether a sector is drawn where the .dsk slot says it is, or where the capture's flux
@@ -104,6 +107,10 @@ namespace VzEmulator.Debugger
             set { if (headBytePosition != value) { headBytePosition = value; Invalidate(); } }
         }
 
+        //Raised when a click lands on a sector, naming the track and slot it hit - the
+        //watcher turns that into a window onto the sector's own bytes.
+        public event EventHandler<SectorClickEventArgs> SectorClicked;
+
         public RingColourMode ColourMode
         {
             get { return colourMode; }
@@ -152,6 +159,17 @@ namespace VzEmulator.Debugger
             base.OnMouseLeave(e);
         }
 
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int track, slot;
+            if (!TryHitSector(e.Location, out track, out slot))
+                return;
+            var handler = SectorClicked;
+            if (handler != null)
+                handler(this, new SectorClickEventArgs(track, slot));
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
@@ -164,8 +182,9 @@ namespace VzEmulator.Debugger
             base.Dispose(disposing);
         }
 
-        //Where the rings sit: track 0 innermost, its ring the thinnest band, the outer edge
-        //kept clear of the control's bounds for the labels.
+        //Where the rings sit: track 0 outermost, the outer edge kept clear of the control's
+        //bounds for the labels, and the track numbers climbing inwards towards the hub the
+        //way they climb inwards on the real disk.
         private Geometry GeometryOf()
         {
             float outer = Math.Min(ClientSize.Width, ClientSize.Height) / 2f - EdgeMargin;
@@ -179,6 +198,13 @@ namespace VzEmulator.Debugger
                 InnerRadius = outer * 0.30f,
                 Thickness = (outer - outer * 0.30f) / DiskSectorScanner.TrackCount,
             };
+        }
+
+        //The radius a track's ring runs along its middle. Track 0 is the outermost ring,
+        //so the distance runs inwards as the track number rises.
+        private static float MidRadiusOf(Geometry geometry, int track)
+        {
+            return geometry.OuterRadius - geometry.Thickness * (track + 0.5f);
         }
 
         private bool MapIsStale()
@@ -280,7 +306,7 @@ namespace VzEmulator.Debugger
 
         private void DrawTrackRings(Graphics g, Geometry geometry, int track, Dictionary<string, Color> fileColours)
         {
-            float midRadius = geometry.InnerRadius + geometry.Thickness * (track + 0.5f);
+            float midRadius = MidRadiusOf(geometry, track);
             var ringBounds = new RectangleF(geometry.CentreX - midRadius, geometry.CentreY - midRadius,
                 midRadius * 2, midRadius * 2);
             TrackLayout layout;
@@ -310,7 +336,7 @@ namespace VzEmulator.Debugger
                     }
                 //The data lines go over every wedge, so no later slot's wedge can cut
                 //an earlier slot's data in half.
-                if (colourMode == RingColourMode.DataDensity)
+                if (colourMode == RingColourMode.DataDensity | colourMode == RingColourMode.FilesAndData)
                     for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
                     {
                         var state = scanner.StateOf(track, slot);
@@ -318,6 +344,28 @@ namespace VzEmulator.Debugger
                             continue;
                         DrawDataPixels(g, geometry, track, slot, midRadius, layout.Starts[slot]);
                     }
+                //A thin border round every sector that has something in it: without one
+                //neighbouring wedges run together, which the original-positions view in
+                //particular makes hard to read.
+                using (var borderPen = new Pen(Color.FromArgb(35, 35, 40), 1f))
+                {
+                    float halfBand = Math.Max(0.6f, geometry.Thickness - 0.7f) / 2f;
+                    for (int slot = 0; slot < DiskSectorScanner.SectorsPerTrack; slot++)
+                    {
+                        if (scanner.StateOf(track, slot) == SectorFillState.Blank)
+                            continue;
+                        for (int side = 0; side < 2; side++)
+                        {
+                            float edge = layout.Starts[slot] + (side == 0 ? GapDegrees / 2 : SectorSpan - GapDegrees / 2);
+                            float angle = (edge - 90f) * (float)Math.PI / 180f;
+                            g.DrawLine(borderPen,
+                                geometry.CentreX + (midRadius - halfBand) * (float)Math.Cos(angle),
+                                geometry.CentreY + (midRadius - halfBand) * (float)Math.Sin(angle),
+                                geometry.CentreX + (midRadius + halfBand) * (float)Math.Cos(angle),
+                                geometry.CentreY + (midRadius + halfBand) * (float)Math.Sin(angle));
+                        }
+                    }
+                }
             }
         }
 
@@ -329,6 +377,7 @@ namespace VzEmulator.Debugger
                     return DiskVisuals.ColourOf(state);
 
                 case RingColourMode.Files:
+                case RingColourMode.FilesAndData:
                     //Track 0 is the file system's own home: directory and bitmap, not files.
                     if (track == 0)
                         return Color.FromArgb(96, 96, 116);
@@ -363,7 +412,9 @@ namespace VzEmulator.Debugger
             if (samples < 4) samples = 4;
             if (samples > 128) samples = 128;
 
-            float inner = geometry.InnerRadius + geometry.Thickness * track + 0.8f;
+            //The band runs inwards from the outside, so the data lines sit half a pixel
+            //clear of both of the track's ring edges.
+            float inner = geometry.OuterRadius - geometry.Thickness * (track + 1) + 0.8f;
             float outer = inner + geometry.Thickness - 1.6f;
             float step = (SectorSpan - GapDegrees) / samples;
             for (int level = 0; level < DataLevelSteps; level++)
@@ -406,7 +457,7 @@ namespace VzEmulator.Debugger
             //The current track, outlined where its ring begins and ends.
             if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
             {
-                float midRadius = geometry.InnerRadius + geometry.Thickness * (currentTrack + 0.5f);
+                float midRadius = MidRadiusOf(geometry, currentTrack);
                 using (var pen = new Pen(Color.FromArgb(190, 40, 40, 40), 1.6f))
                 {
                     g.DrawEllipse(pen, geometry.CentreX - midRadius - geometry.Thickness / 2 + 0.8f,
@@ -431,7 +482,7 @@ namespace VzEmulator.Debugger
                 g.DrawLine(pen, geometry.CentreX, geometry.CentreY, tipX, tipY);
             if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
             {
-                float midRadius = geometry.InnerRadius + geometry.Thickness * (currentTrack + 0.5f);
+                float midRadius = MidRadiusOf(geometry, currentTrack);
                 var dotX = geometry.CentreX + midRadius * (float)Math.Cos(headAngle);
                 var dotY = geometry.CentreY + midRadius * (float)Math.Sin(headAngle);
                 using (var brush = new SolidBrush(Color.FromArgb(220, 50, 50)))
@@ -443,7 +494,7 @@ namespace VzEmulator.Debugger
             {
                 for (int track = 0; track < DiskSectorScanner.TrackCount; track += TrackLabelEvery)
                 {
-                    float midRadius = geometry.InnerRadius + geometry.Thickness * (track + 0.5f);
+                    float midRadius = MidRadiusOf(geometry, track);
                     var label = track.ToString();
                     var size = g.MeasureString(label, smallFont);
                     var chip = new RectangleF(geometry.CentreX - size.Width / 2 - 2, geometry.CentreY - midRadius - size.Height / 2 - 1,
@@ -456,7 +507,7 @@ namespace VzEmulator.Debugger
             }
 
             //The data-density legend, only where its colours are actually in use.
-            if (colourMode == RingColourMode.DataDensity)
+            if (colourMode == RingColourMode.DataDensity | colourMode == RingColourMode.FilesAndData)
             {
                 var bar = new Rectangle(10, ClientSize.Height - 26, 110, 10);
                 using (var brush = new LinearGradientBrush(bar, dataLevelColours[0], dataLevelColours[DataLevelSteps - 1],
@@ -483,36 +534,33 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //What the pointer is over: the track under its distance from the hub, the sector
-        //under its angle turned back past the rotation, and what the scanner knows about
-        //the pair.
-        private void UpdateHoverTip(Point location)
+        //Which sector the pointer is over, if any: the track under its distance from the
+        //hub, the slot under its angle turned back past the rotation. Hovering and clicking
+        //both go through here so the two always agree.
+        private bool TryHitSector(Point location, out int track, out int slot)
         {
+            track = 0;
+            slot = 0;
             if (scanner == null)
-            {
-                hoverTip.RemoveAll();
-                return;
-            }
+                return false;
             var geometry = GeometryOf();
             var dx = location.X - geometry.CentreX;
             var dy = location.Y - geometry.CentreY;
             var radius = (float)Math.Sqrt(dx * dx + dy * dy);
-            int track = (int)((radius - geometry.InnerRadius) / geometry.Thickness);
+            //Track 0 is the outermost ring, so the distance runs outwards as it falls.
+            track = (int)((geometry.OuterRadius - radius) / geometry.Thickness);
             if (track < 0 | track >= DiskSectorScanner.TrackCount)
-            {
-                hoverTip.RemoveAll();
-                return;
-            }
+                return false;
 
             //Turn the pointer back past the disk's rotation to the angle it sits at on the
             //platter, physical degrees from twelve o'clock.
             var angle = (float)(Math.Atan2(dy, dx) * 180 / Math.PI) + 90f - (float)rotationDegrees;
             angle = ((angle % 360f) + 360f) % 360f;
 
-            TrackLayout layout;
-            int slot = (int)(angle / SectorSpan);
+            slot = (int)(angle / SectorSpan);
             if (slot < 0) slot = 0;
             if (slot >= DiskSectorScanner.SectorsPerTrack) slot = DiskSectorScanner.SectorsPerTrack - 1;
+            TrackLayout layout;
             if (trackLayouts.TryGetValue(track, out layout))
             {
                 //In original positions the wedges sit wherever the flux put them, so the
@@ -528,13 +576,26 @@ namespace VzEmulator.Debugger
                     }
                 }
             }
+            return true;
+        }
+
+        //What the pointer is over: the sector TryHitSector names, and what the scanner
+        //knows about the pair.
+        private void UpdateHoverTip(Point location)
+        {
+            int track, slot;
+            if (!TryHitSector(location, out track, out slot))
+            {
+                hoverTip.RemoveAll();
+                return;
+            }
 
             var state = scanner.StateOf(track, slot);
             var text = new System.Text.StringBuilder("T" + track + " S" + Disk.SectorOfSlot(slot) + " - " + state);
             string file = scanner.FileOf(track, slot);
             if (file != null)
                 text.Append(" - ").Append(file);
-            else if (state == SectorFillState.Written & colourMode == RingColourMode.Files)
+            else if (state == SectorFillState.Written & (colourMode == RingColourMode.Files | colourMode == RingColourMode.FilesAndData))
                 text.Append(" - no file claims this data");
             hoverTip.Show(text.ToString(), this, location.X + 14, location.Y + 14);
         }
@@ -554,5 +615,19 @@ namespace VzEmulator.Debugger
         {
             public readonly float[] Starts = new float[DiskSectorScanner.SectorsPerTrack];
         }
+    }
+
+    //The track and slot a click landed on, slot being the sixteen-way division of the
+    //track rather than the sector number, which the watch's own layout owns.
+    public class SectorClickEventArgs : EventArgs
+    {
+        public SectorClickEventArgs(int track, int slot)
+        {
+            Track = track;
+            Slot = slot;
+        }
+
+        public int Track { get; private set; }
+        public int Slot { get; private set; }
     }
 }

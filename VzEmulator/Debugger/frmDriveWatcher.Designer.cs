@@ -306,7 +306,8 @@ namespace VzEmulator.Debugger
             this.colourModeComboBox.Items.AddRange(new object[] {
             "Fill state",
             "Data density",
-            "Files"});
+            "Files",
+            "Files + data"});
             this.colourModeComboBox.Location = new System.Drawing.Point(65, 34);
             this.colourModeComboBox.Name = "colourModeComboBox";
             this.colourModeComboBox.Size = new System.Drawing.Size(121, 28);

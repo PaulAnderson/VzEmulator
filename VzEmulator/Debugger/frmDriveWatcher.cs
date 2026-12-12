@@ -13,9 +13,10 @@ namespace VzEmulator.Debugger
     //tracks the emulation rather than standing in for it.
     public partial class frmDriveWatcher : Form, IDriveWatcher
     {
-        //The wheel turns at the display rate while the drive is busy, and stands still with
-        //it, which is what a real drive does when nothing is asking it to move.
-        const int Rpm = 300;
+        //The wheel turns at the drive's real speed while it is busy - 85 rpm, about
+        //one and two-fifths of a revolution a second - and stands still with it, which is
+        //what a real drive does when nothing is asking it to move.
+        const int Rpm = 85;
         const int PollIntervalMs = 40;
         const int SpinningTimeoutMs = 1500;
         const int LogLineLimit = 1000;
@@ -42,6 +43,7 @@ namespace VzEmulator.Debugger
             //first colour and alignment modes onto the ring view.
             colourModeComboBox.SelectedIndex = 1;
             alignModeComboBox.SelectedIndex = 0;
+            ringView.SectorClicked += RingView_SectorClicked;
             animationTimer = new Timer { Interval = PollIntervalMs };
             animationTimer.Tick += AnimationTimerTick;
             animationTimer.Start();
@@ -149,6 +151,9 @@ namespace VzEmulator.Debugger
                 case 2:
                     ringView.ColourMode = RingColourMode.Files;
                     break;
+                case 3:
+                    ringView.ColourMode = RingColourMode.FilesAndData;
+                    break;
                 default:
                     ringView.ColourMode = RingColourMode.DataDensity;
                     break;
@@ -163,14 +168,68 @@ namespace VzEmulator.Debugger
                 : RingAlignmentMode.Aligned;
         }
 
+        //Clicking a sector opens its own 154 bytes - IDAM, data, checksum - in the memory
+        //viewer, the way Debug -> Edit disk opens the whole medium.
+        private void RingView_SectorClicked(object sender, SectorClickEventArgs e)
+        {
+            var medium = scanner.Medium;
+            if (medium == null)
+                return;
+            var title = new System.Text.StringBuilder("T" + e.Track + " S" + Disk.SectorOfSlot(e.Slot));
+            var state = scanner.StateOf(e.Track, e.Slot);
+            var file = scanner.FileOf(e.Track, e.Slot);
+            if (file != null)
+                title.Append(" - ").Append(file);
+            else if (state == SectorFillState.Written)
+                title.Append(" - no file claims this data");
+            new frmMemoryView(new SectorAccessor(medium, e.Track, e.Slot), title.ToString()).Show();
+        }
+
+        //A window onto one sector's slice of a track image, so the memory viewer shows the
+        //sector and not the forty tracks around it. Writes go through to the medium, so an
+        //edit here is an edit to the disk.
+        private class SectorAccessor : IMemoryAccessor
+        {
+            private readonly IMemoryAccessor medium;
+            private readonly int start;
+
+            public SectorAccessor(IMemoryAccessor medium, int track, int slot)
+            {
+                this.medium = medium;
+                start = track * DiskSectorScanner.TrackLength + slot * DiskSectorScanner.SectorSlotLength;
+            }
+
+            public int Size { get { return DiskSectorScanner.SectorSlotLength; } }
+
+            public byte this[int address]
+            {
+                get { return medium[start + address]; }
+                set { medium[start + address] = value; }
+            }
+
+            public byte[] GetContents(int startAddress, int length)
+            {
+                return medium.GetContents(start + startAddress, length);
+            }
+
+            public void SetContents(int startAddress, byte[] contents, int startIndex = 0, int? length = null)
+            {
+                var count = length ?? contents.Length - startIndex;
+                var slice = new byte[count];
+                Array.Copy(contents, startIndex, slice, 0, count);
+                medium.SetContents(start + startAddress, slice, 0);
+            }
+        }
+
         //The list of files the directory claims, each with the colour the rings paint it in
-        //and the sectors its chain reached. Shown only in the Files colour mode, where it
-        //is the key to the platter.
+        //and the sectors its chain reached. Shown in the file colour modes, where it is the
+        //key to the platter.
         private void UpdateFileLegend()
         {
             fileLegendListBox.Items.Clear();
             fileLegendColours.Clear();
-            if (colourModeComboBox.SelectedIndex != 2)
+            var index = colourModeComboBox.SelectedIndex;
+            if (index != 2 & index != 3)
             {
                 fileLegendListBox.Visible = false;
                 return;

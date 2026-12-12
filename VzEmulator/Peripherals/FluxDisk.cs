@@ -699,7 +699,11 @@ namespace VzEmulator.Peripherals
                 int track = ReadByte(bits, i + 32);
                 int sector = ReadByte(bits, i + 40);
                 int checksum = ReadByte(bits, i + 48);
-                if (checksum == ((track + sector) & 0xFF) & track == wantTrack)
+                //The sector byte needs a range check of its own: a damaged capture can
+                //leave a checksum-consistent IDAM whose sector byte is 17 or more, and
+                //SlotOfSector has no interleave slot for those - returning -1 would
+                //later index BuildTrackCells off the start of the track array.
+                if (checksum == ((track + sector) & 0xFF) & track == wantTrack & sector >= 0 & sector < SectorCountPerTrack)
                     found.Add(new Idam { At = i, Sector = (byte)sector });
             }
             return found;
