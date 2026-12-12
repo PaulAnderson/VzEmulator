@@ -31,6 +31,9 @@ namespace VzEmulator.Peripherals
         //The sector slot the read head has most recently passed over, so a read is logged
         //once per sector rather than once per byte.
         int lastReadSlot = -1;
+        //When the last data byte was clocked out, so a read counts as under way for a
+        //short while after its last byte rather than only during the byte itself.
+        int lastReadTicks = Environment.TickCount - ReadActiveTimeoutMs;
         Disk[] diskContent = { new Disk(), new Disk() };
         public IMemoryAccessor Disk0 => diskContent[0];
         public IMemoryAccessor Disk1 => diskContent[1];
@@ -42,6 +45,19 @@ namespace VzEmulator.Peripherals
         public int CurrentHeadTrack => diskCurrentTrack;
         public int HeadBytePosition => diskLocationOntrack / 8;
         public byte ActiveDriveNumber => activeDrive;
+        //Whether the drive is reading with its head between two tracks: the head is held
+        //in steps short of a whole track, so a read while the position is not a whole
+        //number of steps is a read of the flux straddling two of them.
+        public bool IsReadingBetweenTracks
+        {
+            get { return diskPosition % StepsPerTrack != 0 && Environment.TickCount - lastReadTicks <= ReadActiveTimeoutMs; }
+        }
+        //How far into the gap between two tracks the head sits, zero when it is over
+        //one: a quarter of the way for one step short of a track.
+        public double HeadTrackFraction
+        {
+            get { return (double)(diskPosition % StepsPerTrack) / StepsPerTrack; }
+        }
 
         //One sector of the .dsk layout: inter-record gap and header, 128 data bytes, checksum.
         private const int SectorSlotLength = 154;
@@ -85,6 +101,7 @@ namespace VzEmulator.Peripherals
             if (address == 0x11)
             {
                 inDosInitRoutine = false;
+                lastReadTicks = Environment.TickCount;
 
                 int fileIndex = (diskCurrentTrack * diskContent[activeDrive].TrackLength) + (diskLocationOntrack / 8);
 
@@ -347,6 +364,9 @@ namespace VzEmulator.Peripherals
         //the head. Recognising the cycle rather than fixed three-value sequences is what lets a
         //continuous walk be counted, and how many steps make a track is one constant here.
         private const int StepsPerTrack = 4;
+        //A read stands "under way" for this long after its last byte - longer than the
+        //watcher's poll interval, shorter than the pause between commands.
+        private const int ReadActiveTimeoutMs = 250;
         private int[] stepCycle = new int[] { 1, 9, 8, 12, 4, 6, 2, 3 };
 
         private void Step(byte stepNo)
@@ -397,6 +417,7 @@ namespace VzEmulator.Peripherals
         //just passed.
         private void NotifySectorRead()
         {
+            lastReadTicks = Environment.TickCount;
             int slot = (diskLocationOntrack / 8) / SectorSlotLength;
             if (slot == lastReadSlot)
                 return;
@@ -407,7 +428,8 @@ namespace VzEmulator.Peripherals
                 CurrentTrack = diskCurrentTrack,
                 CurrentSector = Disk.SectorOfSlot(slot),
                 DataLocation = slot * SectorSlotLength,
-                DriveNumber = activeDrive
+                DriveNumber = activeDrive,
+                HeadBetweenTracks = diskPosition % StepsPerTrack != 0
             });
         }
 

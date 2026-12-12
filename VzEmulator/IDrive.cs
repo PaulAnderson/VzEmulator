@@ -22,5 +22,12 @@ namespace VzEmulator
         int CurrentHeadTrack { get; }
         int HeadBytePosition { get; }
         byte ActiveDriveNumber { get; }
+        //Whether the drive is reading with its head between two tracks rather than over
+        //one - a seek that stopped a step short, which some programs do on purpose to
+        //read the flux that straddles two tracks.
+        bool IsReadingBetweenTracks { get; }
+        //How far the head sits into the gap between two tracks, from zero when it is
+        //over one to one when it is a whole step short of the next. Display only.
+        double HeadTrackFraction { get; }
     }
 }

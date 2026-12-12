@@ -79,6 +79,7 @@ namespace VzEmulator.Debugger
                     break;
                 case DriveStatusChangeType.DataRead:
                     AppendLog("READ T" + changeData.CurrentTrack
+                        + (changeData.HeadBetweenTracks ? " (head between tracks)" : "")
                         + " S" + changeData.CurrentSector
                         + " @ 0x" + changeData.DataLocation.ToString("X4"));
                     break;
@@ -136,11 +137,19 @@ namespace VzEmulator.Debugger
                 }
 
                 var track = drive.CurrentHeadTrack;
+                var between = drive.IsReadingBetweenTracks;
+                var fraction = drive.HeadTrackFraction;
                 ringView.CurrentTrack = track;
                 trackStrip.CurrentTrack = track;
                 ringView.RotationDegrees = rotationDegrees;
                 ringView.HeadBytePosition = drive.HeadBytePosition;
-                headTrackLabel.Text = track.ToString();
+                ringView.HeadBetweenTracks = between;
+                ringView.HeadTrackFraction = fraction;
+                //A head reading between two tracks shows the fractional track it sits
+                //at, the way the hub does on the platter.
+                headTrackLabel.Text = between
+                    ? (track + fraction).ToString("0.##")
+                    : track.ToString();
                 driveLabel.Text = "D" + (drive.ActiveDriveNumber + 1);
             }
 

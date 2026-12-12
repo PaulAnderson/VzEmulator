@@ -56,6 +56,9 @@ namespace VzEmulator.Debugger
     {
         private const float SectorSpan = 22.5f;     // one slot of a track, in degrees
         private const float GapDegrees = 1.2f;      // the dark line between wedges
+        //The colour a head reading between two tracks is marked in: off the platter's
+        //navy-violet-amber data ramp and apart from the red of an ordinary head dot.
+        private static readonly Color BetweenTracksColour = Color.FromArgb(235, 130, 30);
         private const int EdgeMargin = 16;          // room for labels around the platter
         private const int TrackLabelEvery = 5;      // print a track number this often
         private const int DataLevelSteps = 16;      // quantisation of the data heat ramp
@@ -65,6 +68,8 @@ namespace VzEmulator.Debugger
         private double rotationDegrees;
         private bool spinning = true;
         private int headBytePosition;
+        private bool headBetweenTracks;
+        private double headTrackFraction;
         private RingColourMode colourMode = RingColourMode.DataDensity;
         private RingAlignmentMode alignmentMode = RingAlignmentMode.Aligned;
         private string highlightedFile;
@@ -124,6 +129,24 @@ namespace VzEmulator.Debugger
         {
             get { return headBytePosition; }
             set { if (headBytePosition != value) { headBytePosition = value; Invalidate(); } }
+        }
+
+        //Whether the drive is reading with its head between two tracks rather than over
+        //one - a seek that stopped a step short. The head's dot then rides the gap
+        //between the rings and the gap is drawn through in the warning colour, so a read
+        //of the flux straddling two tracks reads at a glance.
+        public bool HeadBetweenTracks
+        {
+            get { return headBetweenTracks; }
+            set { if (headBetweenTracks != value) { headBetweenTracks = value; Invalidate(); } }
+        }
+
+        //How far into the gap the head sits, from zero (over a track) to one (a whole
+        //step short of the next): the dot's radius between the two rings.
+        public double HeadTrackFraction
+        {
+            get { return headTrackFraction; }
+            set { if (headTrackFraction != value) { headTrackFraction = value; Invalidate(); } }
         }
 
         //Raised when a click lands on a sector, naming the track and slot it hit - the
@@ -581,7 +604,7 @@ namespace VzEmulator.Debugger
                 var holeY = geometry.CentreY - hubRadius * 0.5f * (float)Math.Cos(holeAngle);
                 using (var brush = new SolidBrush(BackColor))
                     g.FillEllipse(brush, holeX - 4f, holeY - 4f, 8f, 8f);
-                DrawCentreText(g, "T" + Math.Max(currentTrack, 0), Color.White, 9f);
+                DrawCentreText(g, "T" + CentreTrackText(), Color.White, 9f);
             }
 
             //The current track, outlined where its ring begins and ends.
@@ -599,6 +622,16 @@ namespace VzEmulator.Debugger
                         (midRadius - geometry.Thickness / 2 + 0.8f) * 2,
                         (midRadius - geometry.Thickness / 2 + 0.8f) * 2);
                 }
+                //A read between two tracks also draws the circle the head is actually
+                //riding - the gap between the rings - all the way round, in the orange
+                //that says "off a track" against the platter's own colours.
+                if (headBetweenTracks)
+                {
+                    float gapRadius = midRadius - (float)headTrackFraction * geometry.Thickness;
+                    using (var pen = new Pen(BetweenTracksColour, 1.6f))
+                        g.DrawEllipse(pen, geometry.CentreX - gapRadius, geometry.CentreY - gapRadius,
+                            gapRadius * 2, gapRadius * 2);
+                }
             }
 
             //The head's arm: while the disk spins it is fixed at six o'clock the way the
@@ -613,10 +646,16 @@ namespace VzEmulator.Debugger
                 g.DrawLine(pen, geometry.CentreX, geometry.CentreY, armX, armY);
             if (currentTrack >= 0 & currentTrack < DiskSectorScanner.TrackCount)
             {
+                //The dot marks the track the head is on, or - when it is reading between
+                //two tracks - the gap it is actually riding, in the same orange the gap
+                //circle is drawn in.
                 float midRadius = MidRadiusOf(geometry, currentTrack);
-                float dotX = geometry.CentreX + midRadius * (float)Math.Sin(armAngle);
-                float dotY = geometry.CentreY - midRadius * (float)Math.Cos(armAngle);
-                using (var brush = new SolidBrush(Color.FromArgb(220, 50, 50)))
+                float dotRadius = headBetweenTracks
+                    ? midRadius - (float)headTrackFraction * geometry.Thickness
+                    : midRadius;
+                float dotX = geometry.CentreX + dotRadius * (float)Math.Sin(armAngle);
+                float dotY = geometry.CentreY - dotRadius * (float)Math.Cos(armAngle);
+                using (var brush = new SolidBrush(headBetweenTracks ? BetweenTracksColour : Color.FromArgb(220, 50, 50)))
                     g.FillEllipse(brush, dotX - 3f, dotY - 3f, 6f, 6f);
             }
 
@@ -652,6 +691,18 @@ namespace VzEmulator.Debugger
                     g.DrawString("FF", smallFont, brush, bar.Right - 14, bar.Y + bar.Height + 1);
                 }
             }
+        }
+
+        //The track number in the hub: the whole track the head is on, or the fractional
+        //track it sits at while reading between two tracks - "T3.5" for the gap halfway
+        //in.
+        private string CentreTrackText()
+        {
+            if (currentTrack < 0)
+                return "0";
+            return headBetweenTracks
+                ? (currentTrack + headTrackFraction).ToString("0.##")
+                : currentTrack.ToString();
         }
 
         private void DrawCentreText(Graphics g, string text, Color colour, float emSize)

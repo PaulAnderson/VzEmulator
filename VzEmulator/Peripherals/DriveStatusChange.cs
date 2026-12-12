@@ -26,5 +26,8 @@ namespace VzEmulator.Peripherals
         public byte[] bytesRead { get; set; }
         public int DataLocation { get; set; }
         public string ImageFileName { get; set; }
+        //True when the read or write happened with the head positioned between two
+        //tracks rather than over one.
+        public bool HeadBetweenTracks { get; set; }
     }
 }
