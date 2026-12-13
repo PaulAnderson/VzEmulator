@@ -32,9 +32,10 @@ namespace VzEmulator.Debugger
 
     //Reads a disk image and classifies every sector of every track, the way the sector maps
     //of real disk tools do. The .dsk layout it reads is the one both Drive and FluxDisk hold
-    //their media in: 40 tracks of 2480 bytes, sixteen 154-byte slots a track - seven bytes
-    //of gap, the FE E7 18 C3 header with track, sector and checksum, ten bytes of gap, the
-    //128 data bytes and the two-byte checksum that follows them.
+    //their media in: a track of TrackLength bytes, SectorsPerTrack 154-byte slots a track -
+    //seven bytes of gap, the FE E7 18 C3 header with track, sector and checksum, ten bytes
+    //of gap, the 128 data bytes and the two-byte checksum that follows them. How many tracks,
+    //how long a track and how many slots a track - the medium says, not a stock constant.
     //
     //On top of the fill states it reads the CP/M-DOS file system when one is present: the
     //directory on track 0, the chain pointers in each file's sectors, and the allocation
@@ -46,10 +47,14 @@ namespace VzEmulator.Debugger
     //counts every change, so a view can tell whether its cached picture is stale.
     public class DiskSectorScanner
     {
-        public const int TrackLength = 2480;
         public const int SectorSlotLength = 154;
-        public const int SectorsPerTrack = 16;
-        public const int TrackCount = 40;
+
+        //The geometry the scan reads at, taken from the medium at Scan time: a disk can hold
+        //more sectors a track or reach past the stock forty tracks, and only the medium says
+        //which it is. A medium that has not said otherwise scans at the stock shape.
+        public int TrackLength = 2480;
+        public int SectorsPerTrack = 16;
+        public int TrackCount = 40;
 
         private const int HeaderAt = 7;        // FE E7 18 C3 within a slot
         private const int DataAt = 24;         // the 128 data bytes within a slot
@@ -66,12 +71,20 @@ namespace VzEmulator.Debugger
         private IMemoryAccessor media;
         private bool valid;
         private int scanVersion;
-        private readonly SectorFillState[] sectorStates = new SectorFillState[TrackCount * SectorsPerTrack];
-        private readonly bool[] trackHasRecords = new bool[TrackCount];
-        private readonly bool[] trackHasData = new bool[TrackCount];
+        //Sized for the geometry AdoptGeometry puts in, so they are reallocated when it does.
+        private SectorFillState[] sectorStates;
+        private bool[] trackHasRecords;
+        private bool[] trackHasData;
         private readonly List<DiskFile> files = new List<DiskFile>();
         private readonly Dictionary<int, string> fileOfSector = new Dictionary<int, string>();
-        private readonly bool[] allocatedSector = new bool[TrackCount * SectorsPerTrack];
+        private bool[] allocatedSector;
+
+        //Starts on the stock geometry, so the arrays are sized and ready even before the
+        //first Scan, and Scan's AdoptGeometry re-sizes them for whatever the medium holds.
+        public DiskSectorScanner()
+        {
+            AdoptGeometry(null);
+        }
 
         //How the slot reads: its state, and whether any of its 128 data bytes is non-zero.
         private struct SlotReading
@@ -96,6 +109,35 @@ namespace VzEmulator.Debugger
             media = medium;
             valid = false;
             scanVersion++;
+            AdoptGeometry(medium);
+        }
+
+        //The shape the arrays are sized for, taken from the medium. A flux medium is decoded
+        //in full first: decoding a track can re-shape the medium - a sector found above the
+        //expected count raises the sector count for the whole disk - so the geometry is only
+        //final once everything is decoded.
+        private void AdoptGeometry(IMemoryAccessor medium)
+        {
+            TrackLength = 2480;
+            SectorsPerTrack = 16;
+            TrackCount = 40;
+            if (medium is FluxDisk flux)
+            {
+                flux.DecodeAll();
+                TrackLength = flux.TrackLength;
+                SectorsPerTrack = flux.SectorsPerTrack;
+                TrackCount = flux.Tracks;
+            }
+            else if (medium is Disk disk)
+            {
+                TrackLength = disk.TrackLength;
+                SectorsPerTrack = disk.SectorsPerTrack;
+                TrackCount = disk.Tracks;
+            }
+            sectorStates = new SectorFillState[TrackCount * SectorsPerTrack];
+            allocatedSector = new bool[TrackCount * SectorsPerTrack];
+            trackHasRecords = new bool[TrackCount];
+            trackHasData = new bool[TrackCount];
         }
 
         //Drop any cached reading, so the next question rescans. Used when a write lands.
@@ -244,15 +286,27 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //The bitmap on track 0 sector 15: 80 bytes, two per track - the first byte's bits
-        //are sectors 0-7 of that track, the second's sectors 8-15. Group g is track g+1.
+        //The bitmap on track 0 sector 15: two or three bytes per track - the first byte's bits
+        //are sectors 0-7 of that track, the second's sectors 8-15, a third's sectors 16 and up
+        //when the disk holds more than sixteen a track. Group g is track g+1. A bitmap that
+        //does not fit one sector spills into the next one on tracks that hold at least
+        //seventeen sectors, the way PaulDos lays it out.
         private void ParseBitmap()
         {
-            var bitmap = ReadSectorData(0, SlotForSector(BitmapSector));
+            int bytesPerTrack = SectorsPerTrack >= 17 ? 3 : 2;
+            int needed = (TrackCount - 1) * bytesPerTrack;
+            var bitmap = new byte[needed];
+            int inFirst = Math.Min(needed, 128);
+            Array.Copy(ReadSectorData(0, SlotForSector(BitmapSector)), bitmap, inFirst);
+            if (needed > inFirst)
+            {
+                var spill = ReadSectorData(0, SlotForSector((BitmapSector + 1) % SectorsPerTrack));
+                Array.Copy(spill, 0, bitmap, inFirst, Math.Min(needed - inFirst, 128));
+            }
             for (int track = 1; track < TrackCount; track++)
             {
-                int group = (track - 1) * 2;
-                for (int bit = 0; bit < 16; bit++)
+                int group = (track - 1) * bytesPerTrack;
+                for (int bit = 0; bit < SectorsPerTrack; bit++)
                 {
                     byte bitmapByte = bitmap[group + (bit >> 3)];
                     if ((bitmapByte & (1 << (bit & 7))) == 0)
@@ -282,10 +336,15 @@ namespace VzEmulator.Debugger
             return length == 0 ? null : new string(chars, 0, length);
         }
 
-        //The physical slot that holds a logical sector number, per the .dsk interleave.
-        private static int SlotForSector(int sector)
+        //The physical slot that holds a logical sector number, per the medium's interleave.
+        private int SlotForSector(int sector)
         {
-            return Disk.SlotOfSector(sector);
+            if (media is FluxDisk flux)
+                return flux.SlotOfSector(sector);
+            if (media is Disk disk)
+                return disk.SlotOfSector(sector);
+            var order = Disk.KnownSectorOrder(SectorsPerTrack);
+            return order[sector % order.Length];
         }
 
         private byte[] ReadSectorData(int track, int slot)
@@ -293,8 +352,17 @@ namespace VzEmulator.Debugger
             var data = new byte[128];
             int at = track * TrackLength + slot * SectorSlotLength + DataAt;
             for (int i = 0; i < data.Length; i++)
-                data[i] = media[at + i];
+                data[i] = ByteAt(at + i);
             return data;
+        }
+
+        //A byte of the medium, or zero past the end: a slot the medium's length does not
+        //reach is a sector that was never written to, not an out-of-bounds read.
+        private byte ByteAt(int at)
+        {
+            if (media == null || at < 0 || at >= media.Size)
+                return 0;
+            return media[at];
         }
 
         private void ScanTrack(int track)
@@ -320,30 +388,30 @@ namespace VzEmulator.Debugger
 
             //The header, when it is there at all, tells us whether the slot can be trusted
             //before the hundred-odd data bytes are read.
-            bool headerFound = media[at + HeaderAt] == 0xFE
-                & media[at + HeaderAt + 1] == 0xE7
-                & media[at + HeaderAt + 2] == 0x18
-                & media[at + HeaderAt + 3] == 0xC3;
+            bool headerFound = ByteAt(at + HeaderAt) == 0xFE
+                & ByteAt(at + HeaderAt + 1) == 0xE7
+                & ByteAt(at + HeaderAt + 2) == 0x18
+                & ByteAt(at + HeaderAt + 3) == 0xC3;
 
             bool headerOk = false;
             if (headerFound)
             {
-                int idamTrack = media[at + HeaderAt + 4];
-                int idamSector = media[at + HeaderAt + 5];
-                int idamChecksum = media[at + HeaderAt + 6];
+                int idamTrack = ByteAt(at + HeaderAt + 4);
+                int idamSector = ByteAt(at + HeaderAt + 5);
+                int idamChecksum = ByteAt(at + HeaderAt + 6);
                 headerOk = idamTrack == track && idamChecksum == ((track + idamSector) & 0xFF);
             }
 
             int sum = 0;
             for (int i = 0; i < 128; i++)
             {
-                int b = media[at + DataAt + i];
+                int b = ByteAt(at + DataAt + i);
                 sum += b;
                 if (b != 0)
                     reading.HasData = true;
             }
             sum &= 0xFFFF;
-            int storedChecksum = media[at + ChecksumAt] | (media[at + ChecksumAt + 1] << 8);
+            int storedChecksum = ByteAt(at + ChecksumAt) | (ByteAt(at + ChecksumAt + 1) << 8);
             bool dataOk = sum == storedChecksum;
 
             if (!headerFound)

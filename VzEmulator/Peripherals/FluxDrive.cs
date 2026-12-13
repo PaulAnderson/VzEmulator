@@ -23,6 +23,9 @@ namespace VzEmulator.Peripherals
         int? prevFileIndex = null;
         int diskReadsDebugged = 0;
         bool inDosInitRoutine = false;
+        //Set once a write burst's own sector header has pinned the burst to the slot it
+        //names; see the header check in the per-byte write below.
+        bool idamAnchoredThisBurst = false;
         bool writeProtect = false;
         bool prevWriteEnable = false;
         byte writeBitNo = 0;
@@ -200,6 +203,7 @@ namespace VzEmulator.Peripherals
 
                     bytesWritten = 0;
                     writeLog.Clear();
+                    idamAnchoredThisBurst = false;
                 }
                 else
                 {
@@ -242,6 +246,44 @@ namespace VzEmulator.Peripherals
 
                         if (diskLocationOntrack >= (diskContent[activeDrive].TrackLength * 8))
                             diskLocationOntrack = 0;
+
+                        //A formatter burst carries a sector's own header, gap and all. The
+                        //moment the header completes, pin the burst to the slot that header
+                        //names: gap-then-header is what a formatter writes, and the record
+                        //belongs where its header sits, whatever the read-to-write turnaround
+                        //at the burst's start guessed. A burst that carries no header - a
+                        //file save's read-modify-write, say - keeps the turnaround's placement.
+                        if (!idamAnchoredThisBurst && writeLog.Count >= 6)
+                        {
+                            int idamOffset = writeLog.Count - 6;
+                            if (idamOffset <= 32 &&
+                                writeLog[idamOffset] == 0xFE && writeLog[idamOffset + 1] == 0xE7 &&
+                                writeLog[idamOffset + 2] == 0x18 && writeLog[idamOffset + 3] == 0xC3 &&
+                                writeLog[idamOffset + 4] == (byte)diskCurrentTrack &&
+                                writeLog[idamOffset + 5] < diskContent[activeDrive].SectorsPerTrack)
+                            {
+                                bool gapOnly = true;
+                                for (int j = 0; j < idamOffset; j++)
+                                    if (writeLog[j] != 0x80 && writeLog[j] != 0x00) { gapOnly = false; break; }
+                                if (gapOnly)
+                                {
+                                    int slot = diskContent[activeDrive].SlotOfSector(writeLog[idamOffset + 5]);
+                                    int burstStart = slot * SectorSlotLength + 7 - idamOffset;
+                                    int trackBase = diskCurrentTrack * diskContent[activeDrive].TrackLength;
+                                    if (slot >= 0 && burstStart >= 0 &&
+                                        trackBase + burstStart + writeLog.Count <= diskContent[activeDrive].Length)
+                                    {
+                                        //Re-place the whole burst at the header's true position;
+                                        //the bytes already written at the guessed position are
+                                        //overwritten record by record as the burst continues.
+                                        for (int j = 0; j < writeLog.Count; j++)
+                                            diskContent[activeDrive][trackBase + burstStart + j] = writeLog[j];
+                                        diskLocationOntrack = (burstStart + writeLog.Count) * 8;
+                                        idamAnchoredThisBurst = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     else
                     {
@@ -287,8 +329,8 @@ namespace VzEmulator.Peripherals
             {
                 //A sector's slot is a hundred and fifty-four bytes of the track image.
                 var slot = (endPosition - writeLog.Count) / 154;
-                if (slot < 0 | slot >= 16) slot = 0;
-                sectorNo = Disk.SectorOfSlot(slot);
+                if (slot < 0 | slot >= diskContent[activeDrive].SectorsPerTrack) slot = 0;
+                sectorNo = diskContent[activeDrive].SectorOfSlot(slot);
             }
             Console.WriteLine($"Track {sectorTrack} Sector {sectorNo}");
 
@@ -301,6 +343,10 @@ namespace VzEmulator.Peripherals
         //nibbles 1,9,8,C,4,6,2,3 - so a change to the next state in that cycle is one step of
         //the head. Recognising the cycle rather than fixed three-value sequences is what lets a
         //continuous walk be counted, and how many steps make a track is one constant here.
+        //Four steps per track assumes the stock 48 TPI head regime of the standard ROM and of
+        //PaulDos up to 50 tracks (its S_STEP_MUL only doubles the step command beyond that).
+        //A disk above ~50 tracks (96 TPI, no doubling) would need StepsPerTrack = 2 instead -
+        //out of scope here, which tops out at 43 tracks.
         private const int StepsPerTrack = 4;
         //A read stands "under way" for this long after its last byte - longer than the
         //watcher's poll interval, shorter than the pause between commands.
@@ -364,7 +410,7 @@ namespace VzEmulator.Peripherals
             {
                 ChangeType = DriveStatusChangeType.DataRead,
                 CurrentTrack = diskCurrentTrack,
-                CurrentSector = Disk.SectorOfSlot(slot),
+                CurrentSector = diskContent[activeDrive].SectorOfSlot(slot),
                 DataLocation = slot * SectorSlotLength,
                 DriveNumber = activeDrive,
                 HeadBetweenTracks = diskPosition % StepsPerTrack != 0

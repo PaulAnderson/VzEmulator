@@ -24,18 +24,61 @@ namespace VzEmulator.Peripherals
         //Checksum: 2 Bytes
         static readonly Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
 
-        //The interleave a .dsk uses: physical slot k of a track holds the sector numbered here.
-        //A decoder that recovers a sector by its number puts it back in the slot the number names.
-        public static int SlotOfSector(int sectorNo)
+        //The interleave an eighteen-sector track is written with, taken from the T_INT18
+        //table in PaulDos's own formatter, so a synthesised eighteen-sector disk lays
+        //its sectors out the way the real thing does.
+        static readonly Byte[] eighteenSectorOrder = new Byte[] { 0x00, 0x0B, 0x04, 0x0F, 0x08, 0x01, 0x0C, 0x05, 0x10, 0x09, 0x02, 0x0D, 0x06, 0x11, 0x0A, 0x03, 0x0E, 0x07 };
+
+        //The interleave a sector count is written with when the image has no sectors to
+        //learn one from: the stock sixteen, the eighteen above, or consecutive numbering
+        //for anything else.
+        public static Byte[] KnownSectorOrder(int sectorsPerTrack)
         {
-            return Array.IndexOf(standardSectorOrder, (byte)sectorNo);
+            if (sectorsPerTrack == standardSectorOrder.Length)
+                return (Byte[])standardSectorOrder.Clone();
+            if (sectorsPerTrack == eighteenSectorOrder.Length)
+                return (Byte[])eighteenSectorOrder.Clone();
+            var order = new Byte[sectorsPerTrack];
+            for (int i = 0; i < order.Length; i++)
+                order[i] = (byte)i;
+            return order;
+        }
+
+        //The interleave this disk's sectors are laid out in: physical slot k of a track
+        //holds the sector numbered here. A loaded image learns its order from the sectors
+        //it actually holds; a fresh one takes the stock table for its sector count.
+        //A decoder that recovers a sector by its number puts it back in the slot the
+        //number names.
+        private Byte[] sectorOrder;
+
+        private Byte[] SectorInterleave
+        {
+            get
+            {
+                if (sectorOrder == null || sectorOrder.Length != SectorsPerTrack)
+                    sectorOrder = KnownSectorOrder(SectorsPerTrack);
+                return sectorOrder;
+            }
+        }
+
+        //The slot a sector number sits in, or -1 when this disk does not hold that sector.
+        public int SlotOfSector(int sectorNo)
+        {
+            var order = SectorInterleave;
+            for (int slot = 0; slot < order.Length; slot++)
+                if (order[slot] == (byte)sectorNo)
+                    return slot;
+            return -1;
         }
 
         //The other direction: the sector number a physical slot holds. Sectors repeat past the
         //end of the list, so the slot is taken modulo the number of sectors per track.
-        public static int SectorOfSlot(int slot)
+        public int SectorOfSlot(int slot)
         {
-            return standardSectorOrder[slot % SectorsPerTrack];
+            var order = SectorInterleave;
+            var wrapped = slot % order.Length;
+            if (wrapped < 0) wrapped += order.Length;
+            return order[wrapped];
         }
 
         //The name of the image file this disk was loaded from, when it came from one.
@@ -49,7 +92,11 @@ namespace VzEmulator.Peripherals
         public int Size = 99200;
         public int TrackLength = 2480;   // 99200/40
         public int Tracks = 40;
-        public const int SectorsPerTrack = 16;
+        //Sectors per track is per-image: sixteen is the stock geometry, but a disk
+        //formatted for eighteen sectors - or one reaching past forty tracks - carries
+        //what it actually holds. LoadDiskImage and the sector-list constructor below
+        //fill these in from the image itself.
+        public int SectorsPerTrack = 16;
         private bool hasChanges;
         private string fileName;
         private byte[] contents;
@@ -114,10 +161,98 @@ namespace VzEmulator.Peripherals
 
         public Disk(IEnumerable<Sector> sectors)
         {
+            //A disk built from sectors takes its geometry from them, so an
+            //eighteen-sector or longer disk is written at its own size rather than
+            //the stock one.
+            ApplyDetectedGeometry(sectors);
             contents = new Byte[Size];
             WriteSectors(sectors);
         }
-        public void WriteSectors(IEnumerable<Sector> sectors) { 
+
+        //The geometry an image or a list of sectors tells: how many tracks it reaches,
+        //how many sectors its fullest track holds, how long a track is, and which
+        //sector sits in which slot. A list with no sectors in it - a blank disk, say -
+        //leaves the stock geometry standing.
+        private void ApplyDetectedGeometry(IEnumerable<Sector> sectors)
+        {
+            var list = sectors.ToList();
+            if (list.Count == 0)
+                return;
+
+            var perTrack = new Dictionary<int, List<Sector>>();
+            foreach (var sector in list)
+            {
+                List<Sector> track;
+                if (!perTrack.TryGetValue(sector.trackNo, out track))
+                    perTrack[sector.trackNo] = track = new List<Sector>();
+                track.Add(sector);
+            }
+
+            //Sectors per track: however many the fullest track holds. A track that was
+            //only half formatted does not shrink the count.
+            var fullest = perTrack.Values.First();
+            foreach (var track in perTrack.Values)
+                if (track.Count > fullest.Count)
+                    fullest = track;
+            SectorsPerTrack = fullest.Count;
+
+            //Tracks: never fewer than the stock forty - an image whose first few tracks
+            //are the only ones formatted has not told us it is any shorter - but more
+            //when it reaches past them.
+            foreach (var trackNo in perTrack.Keys)
+                Tracks = Math.Max(Tracks, trackNo + 1);
+
+            //Track length: the first sector found on track 1 begins one whole track in.
+            //An image without any track 1 sector to measure from falls back to the
+            //slots its sectors occupy plus the formatter's trailing gap.
+            var slotLength = GAP1IDAM.Length + 3 + GAP2.Length + 128 + 2;
+            List<Sector> track1;
+            if (perTrack.TryGetValue(1, out track1))
+                TrackLength = track1.OrderBy(s => s.startIndex).First().startIndex;
+            if (TrackLength <= 0 || TrackLength > int.MaxValue / 2)
+                TrackLength = SectorsPerTrack * slotLength + 16;
+
+            //A track the contents do not reach is not a track the disk holds, however
+            //many sectors were formatted on the tracks it does reach.
+            if (contents != null && Tracks * TrackLength > contents.Length)
+                Tracks = contents.Length / TrackLength;
+
+            if (contents == null)
+                Size = Tracks * TrackLength;
+            else if (Tracks * TrackLength <= contents.Length)
+                Size = Tracks * TrackLength;
+
+            //The interleave: read the physical order off the fullest track. A sector
+            //found at slot k of that track is the sector slot k holds.
+            var byOffset = new int?[SectorsPerTrack];
+            bool complete = true;
+            foreach (var sector in fullest)
+            {
+                int slot = (sector.startIndex % TrackLength) / slotLength;
+                if (slot < 0 || slot >= SectorsPerTrack || byOffset[slot].HasValue)
+                {
+                    complete = false;
+                    break;
+                }
+                byOffset[slot] = sector.sectorNo;
+            }
+            if (!complete)
+            {
+                //An odd layout: fall back to the order the sectors were found in.
+                fullest.Sort((a, b) => a.startIndex.CompareTo(b.startIndex));
+                var order = new Byte[SectorsPerTrack];
+                for (int slot = 0; slot < SectorsPerTrack; slot++)
+                    order[slot] = slot < fullest.Count ? (byte)fullest[slot].sectorNo : (byte)0;
+                sectorOrder = order;
+                return;
+            }
+            var sectorMap = new Byte[SectorsPerTrack];
+            for (int slot = 0; slot < SectorsPerTrack; slot++)
+                sectorMap[slot] = (byte)byOffset[slot].Value;
+            sectorOrder = sectorMap;
+        }
+
+        public void WriteSectors(IEnumerable<Sector> sectors) {
             //Create disk image based on sectors
 
             int standardSectorLength = GAP1IDAM.Length + 3 + GAP2.Length + 128 + 2;
@@ -125,7 +260,7 @@ namespace VzEmulator.Peripherals
             {
                 for (int sector = 0; sector<SectorsPerTrack;sector++)
                 {
-                    var mappedSectorNo = standardSectorOrder[sector];
+                    var mappedSectorNo = SectorInterleave[sector];
                     var sectorData = sectors.Where(s => s.trackNo == track && s.sectorNo == mappedSectorNo).FirstOrDefault();
                     int sectorStartIndex = track * TrackLength + sector * standardSectorLength;
                     GAP1IDAM.CopyTo(contents, sectorStartIndex);
@@ -154,6 +289,21 @@ namespace VzEmulator.Peripherals
             LoadDiskImage(File.ReadAllBytes(fileName));
             this.fileName = fileName;
         }
+        //Reshape this disk to a geometry and drop its contents. The stock buffer is the
+        //stock size, so copying a longer medium - more tracks, more sectors - into a disk
+        //that has not been told its shape yet would truncate it. LoadDiskImage and the
+        //sector-list constructor fill geometry in from what they are given; this is for a
+        //caller that already knows what shape the medium is.
+        public void Reshape(int tracks, int trackLength, int sectorsPerTrack)
+        {
+            Tracks = tracks;
+            TrackLength = trackLength;
+            SectorsPerTrack = sectorsPerTrack;
+            Size = tracks * trackLength;
+            contents = new Byte[Size];
+            sectorOrder = null;
+        }
+
         public void LoadDiskImage(byte[] fileContents)
         {
             //An image that did not come from a file - a synthesised folder disk, say - has
@@ -161,7 +311,8 @@ namespace VzEmulator.Peripherals
             fileName = null;
             if (fileContents.Length>Size)
             {
-                //todo handle unknown disk format
+                //An image larger than the stock geometry - more sectors per track, more
+                //tracks, or both - is taken as it stands.
                 contents = fileContents;
 
             }
@@ -170,14 +321,13 @@ namespace VzEmulator.Peripherals
                 contents = new Byte[Size];
                 fileContents.CopyTo(contents, 0);
             }
+            Size = contents.Length;
 
-            //Check format
-            var sectors = FindSoftSectors();
-
-            //find first sector on track 1
-            var firstSector = sectors.Where(s => s.trackNo == 1).OrderBy(s => s.sectorNo).First();
-            TrackLength = firstSector.startIndex;
-
+            //Check format, and let the image tell us its own geometry: how many tracks
+            //it reaches, how many sectors its fullest track holds, and how long a
+            //track is. A blank image has nothing to detect from and keeps the stock.
+            var sectors = FindSoftSectors().ToList();
+            ApplyDetectedGeometry(sectors);
         }
         public void SaveDiskImage(string fileName )
         {
@@ -316,9 +466,14 @@ namespace VzEmulator.Peripherals
             return sectors;
         }
 
-        byte[] IMemoryAccessor.GetContents(int startAddress, int length)
+        public byte[] GetContents(int startAddress, int length)
         {
-            throw new NotImplementedException();
+            if (startAddress < 0) startAddress = 0;
+            var count = Math.Min(length, contents.Length - startAddress);
+            var result = new byte[length];
+            for (int i = 0; i < count; i++)
+                result[i] = contents[startAddress + i];
+            return result;
         }
 
         public void SetContents(int startAddress, byte[] contents, int startIndex = 0, int? length = null)

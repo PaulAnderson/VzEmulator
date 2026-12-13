@@ -84,8 +84,8 @@ namespace VzEmulator.Debugger
         }
     }
 
-    //The forty tracks of the disk as a strip: how far each has been written to, and where
-    //the head is. Drawn beside the ring map so the track count reads at a glance.
+    //The disk's tracks as a strip: how far each has been written to, and where the head
+    //is. Drawn beside the ring map so the track count reads at a glance.
     public class TrackStrip : Control
     {
         private const int TrackCellHeight = 22;
@@ -118,7 +118,7 @@ namespace VzEmulator.Debugger
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.Clear(BackColor);
 
-            int tracks = DiskSectorScanner.TrackCount;
+            int tracks = scanner != null ? scanner.TrackCount : 40;
             float cellWidth = Width / (float)tracks;
             float stripTop = 4;
             for (int track = 0; track < tracks; track++)

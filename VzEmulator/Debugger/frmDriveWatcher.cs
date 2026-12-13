@@ -6,7 +6,7 @@ using VzEmulator.Peripherals;
 
 namespace VzEmulator.Debugger
 {
-    //A picture of the drive while it works: the platter is all forty tracks as concentric
+    //A picture of the drive while it works: the platter is the disk's tracks as concentric
     //rings, the arm is where the head is, the strip on the right repeats the track count at
     //a glance, and the log below is what the drive has been told to do. Everything here is
     //fed by the machine's own drive events and by the live state on IDrive, so the picture
@@ -209,28 +209,28 @@ namespace VzEmulator.Debugger
             var medium = scanner.Medium;
             if (medium == null)
                 return;
-            var title = new System.Text.StringBuilder("T" + e.Track + " S" + Disk.SectorOfSlot(e.Slot));
+            var title = new System.Text.StringBuilder("T" + e.Track + " S" + SectorOfSlot(e.Slot));
             var state = scanner.StateOf(e.Track, e.Slot);
             var file = scanner.FileOf(e.Track, e.Slot);
             if (file != null)
                 title.Append(" - ").Append(file);
             else if (state == SectorFillState.Written)
                 title.Append(" - no file claims this data");
-            new frmMemoryView(new SectorAccessor(medium, e.Track, e.Slot), title.ToString()).Show();
+            new frmMemoryView(new SectorAccessor(medium, e.Track, e.Slot, scanner.TrackLength), title.ToString()).Show();
         }
 
         //A window onto one sector's slice of a track image, so the memory viewer shows the
-        //sector and not the forty tracks around it. Writes go through to the medium, so an
+        //sector and not the tracks around it. Writes go through to the medium, so an
         //edit here is an edit to the disk.
         private class SectorAccessor : IMemoryAccessor
         {
             private readonly IMemoryAccessor medium;
             private readonly int start;
 
-            public SectorAccessor(IMemoryAccessor medium, int track, int slot)
+            public SectorAccessor(IMemoryAccessor medium, int track, int slot, int trackLength)
             {
                 this.medium = medium;
-                start = track * DiskSectorScanner.TrackLength + slot * DiskSectorScanner.SectorSlotLength;
+                start = track * trackLength + slot * DiskSectorScanner.SectorSlotLength;
             }
 
             public int Size { get { return DiskSectorScanner.SectorSlotLength; } }
@@ -308,7 +308,7 @@ namespace VzEmulator.Debugger
 
         //The speed of the drive that recorded this image, estimated from the gap the
         //formatter left behind: a drive spinning at this window's own reference rate lays its
-        //sixteen sectors around the whole track, so a narrower arc of sectors than the whole
+        //sectors around the whole track, so a narrower arc of sectors than the whole
         //circle means the recording drive turned slower by the same proportion. Shown beside
         //the sector modes when the capture has positions to measure it from, and blank
         //otherwise - a converted flat image's sectors sit in their slots, as they should.
@@ -327,7 +327,7 @@ namespace VzEmulator.Debugger
                 return null;
             var gapSum = 0.0;
             var measured = 0;
-            for (int track = 0; track < DiskSectorScanner.TrackCount; track++)
+            for (int track = 0; track < scanner.TrackCount; track++)
             {
                 var offsets = flux.SectorIdamOffsets(track);
                 int bitCount = flux.RevolutionBitCount(track);
@@ -369,6 +369,19 @@ namespace VzEmulator.Debugger
             if (data.Length > shown)
                 text.Append("...");
             return text.ToString();
+        }
+
+        //The logical sector number a physical slot holds, per the medium's interleave.
+        private int SectorOfSlot(int slot)
+        {
+            var flux = scanner.Medium as FluxDisk;
+            if (flux != null)
+                return flux.SectorOfSlot(slot);
+            var disk = scanner.Medium as Disk;
+            if (disk != null)
+                return disk.SectorOfSlot(slot);
+            var order = Disk.KnownSectorOrder(scanner.SectorsPerTrack);
+            return order[slot % order.Length];
         }
 
         //The medium of a drive number, null when there is no machine or no drive behind it.

@@ -5,9 +5,11 @@ using System.Linq;
 
 namespace VzEmulator.Peripherals
 {
-    //A .dsk has one place for each of 40 tracks of 16 sectors and nothing between the tracks,
-    //so a flux capture can only be converted when every expected sector is found where it
-    //belongs and no half-step position holds data. Everything else is reported, not dropped.
+    //A .dsk has one place for each track and nothing between the tracks, so a flux capture
+    //can only be converted when every expected sector is found where it belongs and no
+    //half-step position holds data. Everything else is reported, not dropped. The geometry
+    //is the medium's own: a disk formatted for eighteen sectors or reaching past forty
+    //tracks converts at that shape, not the stock one.
     //The other direction, a .dsk written out as flux, always works: the encoded bytes are
     //written back out as the FM transitions a real capture holds, and the capture written here
     //is a valid one, just not a copy of a real disk - see Tech Info\Disk Image Formats.md.
@@ -75,15 +77,18 @@ namespace VzEmulator.Peripherals
                 MarkAddresses = markAddresses
             };
 
-            var candidate = new Disk();
+            //The medium is read in full first: decoding a flux track can re-shape the medium
+            //- a sector above the expected count raises the sector count for the whole disk -
+            //so the candidate takes its geometry after the read, not before.
             var contents = medium.GetContents(0, medium.Size);
+            var candidate = NewCandidate(medium);
             candidate.SetContents(0, contents);
             //Sectors are counted by where they are, not by whether their data checksum adds up:
             //a copy-protected or half-written track still holds its sectors, and the written
             //image gets regenerated checksums anyway.
             var sectors = candidate.FindSoftSectors(true).ToList();
             var trackLength = candidate.TrackLength;
-            var sectorsPerTrack = Disk.SectorsPerTrack;
+            var sectorsPerTrack = candidate.SectorsPerTrack;
 
             var bandHasData = new bool[candidate.Tracks];
             for (int track = 0; track < candidate.Tracks; track++)
@@ -108,7 +113,7 @@ namespace VzEmulator.Peripherals
             {
                 //Data between tracks is exactly what a .dsk has no room for. A two-sided capture
                 //has a second head in those positions instead, which the medium has left out.
-                for (int position = 0; position < FluxDisk.Positions; position++)
+                for (int position = 0; position < fluxMedium.Positions; position++)
                 {
                     if (position % 2 != 0 && fluxMedium.HasFlux(position))
                         halfStepPositions.Add(position);
@@ -195,12 +200,24 @@ namespace VzEmulator.Peripherals
             report.TracksExpected = candidate.Tracks;
             //The report is a value type, so the wording comes back rather than being filled in
             //the caller's copy.
-            return Describe(report, bandHasData);
+            return Describe(report, bandHasData, sectorsPerTrack);
+        }
+
+        //A blank disk in the shape of the medium, so copying the medium's bytes into it
+        //cannot truncate a disk that outgrew the stock geometry.
+        private static Disk NewCandidate(IMemoryAccessor medium)
+        {
+            var candidate = new Disk();
+            if (medium is FluxDisk flux)
+                candidate.Reshape(flux.Tracks, flux.TrackLength, flux.SectorsPerTrack);
+            else if (medium is Disk disk)
+                candidate.Reshape(disk.Tracks, disk.TrackLength, disk.SectorsPerTrack);
+            return candidate;
         }
 
         //What the user is told, worked out from what was found rather than carried alongside it,
         //so the wording cannot fall out step with the placements the layout view shows.
-        private static DiskConversionReport Describe(DiskConversionReport report, bool[] bandHasData)
+        private static DiskConversionReport Describe(DiskConversionReport report, bool[] bandHasData, int sectorsPerTrack)
         {
             var incompleteTracks = new List<string>();
             var wrongTrackDetails = new List<string>();
@@ -220,10 +237,10 @@ namespace VzEmulator.Peripherals
                     if (placement.status == "wrong track")
                         wrongTrackDetails.Add($"track {track} sector {placement.sectorNo} read at 0x{placement.foundOffset:X4}");
                 }
-                if (present < Disk.SectorsPerTrack)
+                if (present < sectorsPerTrack)
                 {
                     incompleteTracks.Add(bandHasData[track]
-                        ? $"track {track}: {present} of {Disk.SectorsPerTrack} sectors"
+                        ? $"track {track}: {present} of {sectorsPerTrack} sectors"
                         : $"track {track}: nothing written");
                 }
             }
@@ -242,7 +259,7 @@ namespace VzEmulator.Peripherals
             if (duplicateDetails.Count() > 0)
                 problems.Add($"{duplicateDetails.Count()} sector numbers appear more than once on a track ({Join(duplicateDetails)})");
             if (report.Unexpected.Count() > 0)
-                problems.Add($"{report.Unexpected.Count()} sectors have a sector number outside 0 to {Disk.SectorsPerTrack - 1}");
+                problems.Add($"{report.Unexpected.Count()} sectors have a sector number outside 0 to {sectorsPerTrack - 1}");
             if (halfStepDetails.Count() > 0)
                 problems.Add($"{halfStepDetails.Count()} positions hold data between tracks, which a disk image cannot hold ({Join(halfStepDetails)})");
 
@@ -260,6 +277,9 @@ namespace VzEmulator.Peripherals
         public static int WriteDiskImage(FluxDisk medium, string dskFileName)
         {
             var candidate = new Disk();
+            //The candidate takes the medium's shape before its bytes go in: DecodedContents
+            //is as long as the medium is, and the stock buffer would cut the tail off.
+            candidate.Reshape(medium.Tracks, medium.TrackLength, medium.SectorsPerTrack);
             candidate.SetContents(0, medium.DecodedContents);
             //The same sector search as the layout analysis, so a medium that was described as
             //holding sectors has every one of them here.
@@ -279,14 +299,12 @@ namespace VzEmulator.Peripherals
         //middle of every 1 bit - in the timing the real captures show.
         public static void WriteFluxImage(string dskFileName, string scpFileName)
         {
+            //The image's own geometry decides how much flux there is: a .dsk can hold more
+            //sectors a track or more tracks than the stock disk, and only its length says
+            //which it is. Loading it reads the geometry off the sectors it holds.
             var source = new Disk();
-            var fileBytes = File.ReadAllBytes(dskFileName);
-            var image = new byte[source.Size];
-            //A .dsk written without its final gap bytes is shorter than the image; the gap is
-            //empty either way.
-            var copyLength = fileBytes.Length < source.Size ? fileBytes.Length : source.Size;
-            Array.Copy(fileBytes, 0, image, 0, copyLength);
-            source.SetContents(0, image);
+            source.LoadDiskImage(File.ReadAllBytes(dskFileName));
+            var image = source.GetContents(0, source.Length);
 
             //The table entries that hold data, and their blocks, in table order.
             var presentEntries = new List<int>();
@@ -344,8 +362,8 @@ namespace VzEmulator.Peripherals
         {
             //FM as the real captures hold it: every bit cell carries a clock transition, and a
             //1 bit adds a data transition near the middle of its cell. The intervals are whole
-            //numbers of resolution units, so no rounding drifts across the 19840 cells of a
-            //revolution. A band of zeroes was never written to and gets no flux.
+            //numbers of resolution units, so no rounding drifts across a revolution. A band of
+            //zeroes was never written to and gets no flux.
             var hasData = false;
             for (int at = trackStart; at < trackStart + trackLength && !hasData; at++)
                 hasData = image[at] != 0;
@@ -354,7 +372,7 @@ namespace VzEmulator.Peripherals
 
             var values = new List<int>();
             var previous = 0L;                   // the index pulse
-            for (int cell = 0; cell < FluxDisk.CellsPerTrack; cell++)
+            for (int cell = 0; cell < trackLength * 8; cell++)
             {
                 var cellStart = (long)cell * CellUnits;
                 if ((image[trackStart + cell / 8] & (0x80 >> (cell & 7))) != 0)
@@ -367,8 +385,8 @@ namespace VzEmulator.Peripherals
                 previous = (cell + 1) * (long)CellUnits;
             }
             //The gap back to the index closes the revolution, however long it is. The .dsk model
-            //fills a track with 19840 cells; a real revolution is longer, and the rest of it is
-            //gap, exactly as on a disk that was formatted to a fixed sector count.
+            //fills a track with its whole length in cells; a real revolution is longer, and the
+            //rest of it is gap, exactly as on a disk that was formatted to a fixed sector count.
             AppendSplit(values, (int)(RevolutionUnits - previous));
             return values;
         }

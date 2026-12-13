@@ -23,8 +23,12 @@ namespace VzEmulator.Peripherals
         public int Size = 99200;
         public int TrackLength = 2480;
         public int Tracks = 40;
-        public const int Positions = 80;   // Tracks * 2, half-step positions indexed as ScpImage table entries
-        public const int CellsPerTrack = 19840;     // TrackLength * 8, one cell per encoded bit
+        //A .scp carries no sector count, so the count starts at the standard 16 and a track
+        //that turns out to hold more re-shapes the medium (PaulDos allows up to 24).
+        public int SectorsPerTrack = 16;
+        public const int MaxSectorsPerTrack = 24;   // the discovery ceiling, matching PaulDos's DPB
+        public int Positions = 80;                  // half-step positions, indexed as ScpImage table entries
+        public int CellsPerTrack { get { return TrackLength * 8; } }   // one cell per encoded bit
         public const int MaxSaneRevolutionUnits = 100000000;
         public const int SectorSlotLength = 154;    // what one sector occupies in a .dsk: gap, IDAM, gap, data, checksum
 
@@ -35,7 +39,6 @@ namespace VzEmulator.Peripherals
         //transitions, so it comes first in the list.
         private static readonly int[] ZoneLow = { 94, 70, 65 };
         private static readonly int[] ZoneHigh = { 157, 180, 185 };
-        private const int SectorCountPerTrack = 16;
 
         //The IDAM sync byte FE and the three bytes that follow it, E7 18 C3, as the 32 bits
         //the encoding writes them, most significant bit first.
@@ -80,12 +83,28 @@ namespace VzEmulator.Peripherals
         //primary side when none was asked for.
         public FluxDisk(ScpImage image, int side = -1)
         {
-            positionFlux = BuildEmptyPositions();
             SidesPresent = image.SidesPresent;
             TwoSidesCaptured = image.TwoSidesCaptured;
             RevolutionsPerTrack = image.RevolutionsPerTrack;
             SourceFormat = "SuperCard Pro flux capture";
             var chosenSide = side < 0 ? image.PrimarySide : side;
+
+            //The capture decides the medium's shape: a .scp has no track count of its own,
+            //so the table's reach grows the geometry - up to 43 tracks and beyond, with the
+            //positions a track needs to hold its flux. Sector count is not in the capture at
+            //all and is discovered sector by sector during decoding instead.
+            int maxPosition = Positions - 1;
+            foreach (var capture in image.Captures)
+            {
+                var capturePosition = TwoSidesCaptured ? capture.trackNo * 2 : capture.position;
+                if (capturePosition > maxPosition)
+                    maxPosition = capturePosition;
+            }
+            Positions = Math.Max(Positions, maxPosition + 1);
+            Tracks = Math.Max(Tracks, maxPosition / 2 + 1);
+            Size = Math.Max(Size, Tracks * TrackLength);
+            positionFlux = BuildEmptyPositions();
+
             foreach (var capture in image.Captures)
             {
                 if (TwoSidesCaptured && capture.side != chosenSide)
@@ -135,7 +154,10 @@ namespace VzEmulator.Peripherals
             if (position < 0 | position >= Positions)
                 return new byte[TrackLength];
             var flux = positionFlux[position];
-            if (flux.cells != null)
+            //A cache entry only answers while the shape it was decoded under still holds:
+            //recovering a sector can raise the sector count - and with it the track length -
+            //which moves every track's byte boundaries.
+            if (flux.cells != null && flux.cells.Length == TrackLength)
                 return flux.cells;
 
             //A band with no recoverable sector reads as zeroes. Flux intervals have no other
@@ -147,6 +169,8 @@ namespace VzEmulator.Peripherals
                 var recovered = RecoverSectors(position, flux);
                 if (recovered != null)
                     cells = recovered;
+                if (cells.Length != TrackLength)
+                    cells = new byte[TrackLength];
             }
             positionFlux[position].cells = cells;
             return cells;
@@ -184,10 +208,27 @@ namespace VzEmulator.Peripherals
         private byte[] RecoverSectors(int position, TrackFlux flux)
         {
             var chosen = CollectZonedSectors(position, flux);
-            if (chosen.Count < SectorCountPerTrack)
+            if (chosen.Count < SectorsPerTrack)
                 FillMissingFromSlicer(position, flux, chosen);
             if (chosen.Count == 0)
                 return null;
+            //The .scp carries no sector count, so a track holding more sectors than the
+            //medium expects re-shapes it: the count is uniform across a disk, one verified
+            //sector above the ceiling is enough to raise it. The track length rises with
+            //the count - a track holds its slots and the formatter's trailing gap, the way
+            //a .dsk does - and every track decoded so far was addressing a shape that no
+            //longer exists, so their readings are dropped and decode again.
+            var observed = SectorsPerTrack;
+            foreach (var entry in chosen.Keys)
+                observed = Math.Max(observed, entry + 1);
+            if (observed > SectorsPerTrack)
+            {
+                SectorsPerTrack = observed;
+                TrackLength = observed * SectorSlotLength + 16;
+                Size = Math.Max(Size, Tracks * TrackLength);
+                for (int p = 0; p < Positions; p++)
+                    positionFlux[p].cells = null;
+            }
             return BuildTrackCells(position / 2, chosen);
         }
 
@@ -222,7 +263,7 @@ namespace VzEmulator.Peripherals
             //A sector that spans the index of every revolution is still whole across the join
             //of two of them.
             bool allFound = true;
-            for (int sector = 0; sector < SectorCountPerTrack; sector++)
+            for (int sector = 0; sector < SectorsPerTrack; sector++)
             {
                 if (!candidates.ContainsKey((byte)sector))
                 {
@@ -256,14 +297,42 @@ namespace VzEmulator.Peripherals
             return ChooseSectors(candidates);
         }
 
+        //The slot a sector number occupies under this medium's interleave, -1 when the
+        //sector number is beyond what this geometry knows. The table is regenerated when
+        //the sector count changes, so an 18-sector capture lays out under PaulDos's
+        //interleave rather than a nonsense identity mapping.
+        private byte[] sectorOrder;
+        public int SlotOfSector(int sectorNo)
+        {
+            if (sectorOrder == null || sectorOrder.Length != SectorsPerTrack)
+                sectorOrder = Disk.KnownSectorOrder(SectorsPerTrack);
+            for (int slot = 0; slot < sectorOrder.Length; slot++)
+                if (sectorOrder[slot] == (byte)sectorNo) return slot;
+            return -1;
+        }
+
+        //The other direction: the sector number a physical slot holds under this medium's
+        //interleave. Sectors repeat past the end of the list, so the slot is taken modulo
+        //the number of sectors per track, exactly as the .dsk disk's SectorOfSlot does.
+        public int SectorOfSlot(int slot)
+        {
+            if (sectorOrder == null || sectorOrder.Length != SectorsPerTrack)
+                sectorOrder = Disk.KnownSectorOrder(SectorsPerTrack);
+            var wrapped = slot % sectorOrder.Length;
+            if (wrapped < 0) wrapped += sectorOrder.Length;
+            return sectorOrder[wrapped];
+        }
+
         //The recovered track image is the .dsk shape: each sector in the slot its number
         //names through the interleave, with the checksums recalculated over the data.
+        //The interleave follows this medium's own sector count - the 16-sector standard
+        //table or PaulDos's 18-sector one - exactly as a .dsk's does.
         private byte[] BuildTrackCells(int wantTrack, Dictionary<byte, byte[]> chosen)
         {
             var cells = new byte[TrackLength];
             foreach (var entry in chosen)
             {
-                int slot = Disk.SlotOfSector(entry.Key) * SectorSlotLength;
+                int slot = SlotOfSector(entry.Key) * SectorSlotLength;
                 Array.Copy(Gap1, 0, cells, slot, Gap1.Length);
                 Array.Copy(IdamPrefix, 0, cells, slot + Gap1.Length, IdamPrefix.Length);
                 cells[slot + Gap1.Length + IdamPrefix.Length] = (byte)wantTrack;
@@ -383,9 +452,9 @@ namespace VzEmulator.Peripherals
             }
         }
 
-        private static bool AllSectorsOk(Dictionary<byte, SlicerFinding> results)
+        private bool AllSectorsOk(Dictionary<byte, SlicerFinding> results)
         {
-            if (results.Count < SectorCountPerTrack)
+            if (results.Count < SectorsPerTrack)
                 return false;
             foreach (var entry in results)
             {
@@ -470,7 +539,7 @@ namespace VzEmulator.Peripherals
         //matched as 32-bit patterns with a few bits of error allowed, because weak bits lose
         //sync bits and a strict match throws the sector away. What decides a sector is its
         //checksum; a slice that fails it is kept for the vote rather than dropped.
-        private static Dictionary<byte, SlicerFinding> ExtractSlicerSectors(sbyte[] bits, int expectedTrack, Dictionary<byte, List<sbyte[]>> rawCandidates)
+        private Dictionary<byte, SlicerFinding> ExtractSlicerSectors(sbyte[] bits, int expectedTrack, Dictionary<byte, List<sbyte[]>> rawCandidates)
         {
             var found = new Dictionary<byte, SlicerFinding>();
             int n = bits.Length;
@@ -486,7 +555,9 @@ namespace VzEmulator.Peripherals
                     int sec = ReadStrict(bits, pos + 8);
                     int hdrChk = ReadStrict(bits, pos + 16);
 
-                    if (trk == expectedTrack && sec >= 0 && sec < SectorCountPerTrack && hdrChk == ((trk + sec) & 0xFF))
+                    //The ceiling is the discovery cap, not the current expectation: a sector
+                    //the medium has not met before is exactly what re-shapes it.
+                    if (trk == expectedTrack && sec >= 0 && sec < MaxSectorsPerTrack && hdrChk == ((trk + sec) & 0xFF))
                     {
                         uint dWin = 0;
                         int scanStart = pos + 24;
@@ -678,7 +749,7 @@ namespace VzEmulator.Peripherals
             return bits.ToArray();
         }
 
-        private static List<Idam> FindIdams(bool[] bits, int wantTrack)
+        private List<Idam> FindIdams(bool[] bits, int wantTrack)
         {
             var found = new List<Idam>();
             for (int i = 0; i + 56 <= bits.Length; i++)
@@ -701,9 +772,9 @@ namespace VzEmulator.Peripherals
                 int checksum = ReadByte(bits, i + 48);
                 //The sector byte needs a range check of its own: a damaged capture can
                 //leave a checksum-consistent IDAM whose sector byte is 17 or more, and
-                //SlotOfSector has no interleave slot for those - returning -1 would
-                //later index BuildTrackCells off the start of the track array.
-                if (checksum == ((track + sector) & 0xFF) & track == wantTrack & sector >= 0 & sector < SectorCountPerTrack)
+                //a sector beyond the discovery cap has no interleave slot anywhere -
+                //returning it would later index BuildTrackCells off the track array.
+                if (checksum == ((track + sector) & 0xFF) & track == wantTrack & sector >= 0 & sector < MaxSectorsPerTrack)
                     found.Add(new Idam { At = i, Sector = (byte)sector });
             }
             return found;
@@ -900,6 +971,16 @@ namespace VzEmulator.Peripherals
             return DecodePosition(position);
         }
 
+        //Decode every position the capture holds. A track's decode can re-shape the medium -
+        //a sector found above the expected count raises the sector count for the whole disk -
+        //so anything that means to trust the medium's geometry decodes everything first and
+        //reads the shape afterwards.
+        public void DecodeAll()
+        {
+            for (int position = 0; position < Positions; position++)
+                DecodePosition(position);
+        }
+
         //Where each sector's IDAM actually sits on a captured track: the bit offset of its
         //sync byte from the start of a revolution, counted in the sliced cell bits the sector
         //recovery reads from, so the offsets and RevolutionBitCount share one scale. The
@@ -937,7 +1018,7 @@ namespace VzEmulator.Peripherals
             foreach (var setting in SlicerSweep)
             {
                 var bits = SliceIntervals(intervals, duration, setting.Scale, setting.CdRatio);
-                var offsets = new int[SectorCountPerTrack];
+                var offsets = new int[SectorsPerTrack];
                 for (int i = 0; i < offsets.Length; i++)
                     offsets[i] = -1;
                 int found = CountIdamOffsets(bits, track, offsets);
@@ -947,7 +1028,7 @@ namespace VzEmulator.Peripherals
                     best = offsets;
                     bestBits = bits;
                 }
-                if (bestFound >= SectorCountPerTrack)
+                if (bestFound >= SectorsPerTrack)
                     break;
             }
             if (best == null)
@@ -960,7 +1041,7 @@ namespace VzEmulator.Peripherals
         //sector: the sync matched as the 32-bit pattern it is, with the same error allowance
         //the recovery pass uses, and the track, sector and header checksum all verified. A
         //sector already placed keeps its first reading.
-        private static int CountIdamOffsets(sbyte[] bits, int track, int[] offsets)
+        private int CountIdamOffsets(sbyte[] bits, int track, int[] offsets)
         {
             int found = 0;
             uint win = 0;
@@ -974,7 +1055,7 @@ namespace VzEmulator.Peripherals
                 int trk = ReadStrict(bits, pos);
                 int sec = ReadStrict(bits, pos + 8);
                 int hdrChk = ReadStrict(bits, pos + 16);
-                if (trk != track | sec < 0 | sec >= SectorCountPerTrack | hdrChk != ((trk + sec) & 0xFF))
+                if (trk != track | sec < 0 | sec >= SectorsPerTrack | hdrChk != ((trk + sec) & 0xFF))
                     continue;
                 if (offsets[sec] < 0)
                 {
