@@ -9,7 +9,10 @@ namespace VzEmulator.Peripherals
     //can only be converted when every expected sector is found where it belongs and no
     //half-step position holds data. Everything else is reported, not dropped. The geometry
     //is the medium's own: a disk formatted for eighteen sectors or reaching past forty
-    //tracks converts at that shape, not the stock one.
+    //tracks converts at that shape, not the stock one - except that a capture reaching
+    //past the track count the disk parameter block on the disk itself declares is read as
+    //over-read, and those extra tracks are dropped unless the block says the disk is
+    //wider than the stock forty.
     //The other direction, a .dsk written out as flux, always works: the encoded bytes are
     //written back out as the FM transitions a real capture holds, and the capture written here
     //is a valid one, just not a copy of a real disk - see Tech Info\Disk Image Formats.md.
@@ -31,6 +34,7 @@ namespace VzEmulator.Peripherals
         public int TracksExpected;
         public int TracksWithFlux;
         public int CompleteTracks;
+        public int TracksDropped;           // captured tracks past the disk's declared count, dropped as over-read
         public int SectorsFound;            // sectors the medium holds, whatever their state
         public List<SectorPlacement> Placements;   // one per expected track and sector number
         public List<SectorPlacement> Unexpected;   // sectors outside the expected numbering
@@ -70,6 +74,7 @@ namespace VzEmulator.Peripherals
                 TracksExpected = 0,
                 TracksWithFlux = 0,
                 CompleteTracks = 0,
+                TracksDropped = 0,
                 SectorsFound = 0,
                 Placements = placements,
                 Unexpected = unexpected,
@@ -89,6 +94,26 @@ namespace VzEmulator.Peripherals
             var sectors = candidate.FindSoftSectors(true).ToList();
             var trackLength = candidate.TrackLength;
             var sectorsPerTrack = candidate.SectorsPerTrack;
+
+            //A capture that reached past the track count the disk parameter block declares
+            //over-read the disk, and those tracks are not needed: the candidate is cut down
+            //to the declared count - the stock forty unless the disk says wider - so the
+            //analysis, the report and the image WriteDiskImage produces all describe the
+            //same, narrower disk.
+            if (fluxMedium != null)
+            {
+                var declared = DeclaredTracks(candidate);
+                var keepTracks = Math.Min(declared > StockTrackCount ? declared : StockTrackCount, candidate.Tracks);
+                if (keepTracks < candidate.Tracks)
+                {
+                    report.TracksDropped = candidate.Tracks - keepTracks;
+                    var kept = new byte[keepTracks * trackLength];
+                    Array.Copy(contents, 0, kept, 0, kept.Length);
+                    candidate = new Disk();
+                    candidate.Reshape(keepTracks, trackLength, sectorsPerTrack);
+                    candidate.SetContents(0, kept);
+                }
+            }
 
             var bandHasData = new bool[candidate.Tracks];
             for (int track = 0; track < candidate.Tracks; track++)
@@ -113,9 +138,11 @@ namespace VzEmulator.Peripherals
             {
                 //Data between tracks is exactly what a .dsk has no room for. A two-sided capture
                 //has a second head in those positions instead, which the medium has left out.
+                //A half-step past the kept tracks belongs to the over-read that was dropped,
+                //not to the disk, so it is not held against the conversion.
                 for (int position = 0; position < fluxMedium.Positions; position++)
                 {
-                    if (position % 2 != 0 && fluxMedium.HasFlux(position))
+                    if (position % 2 != 0 && position < candidate.Tracks * 2 && fluxMedium.HasFlux(position))
                         halfStepPositions.Add(position);
                 }
             }
@@ -203,6 +230,30 @@ namespace VzEmulator.Peripherals
             return Describe(report, bandHasData, sectorsPerTrack);
         }
 
+        //The stock track count, and the disk parameter block a formatted disk keeps in its
+        //sixteenth sector: data byte 124 holds zero for the stock count and otherwise the
+        //literal number of tracks on the disk, one to eighty-three. A disk formatted wider
+        //is the one case where captured tracks past the stock count are part of the disk.
+        private const int StockTrackCount = 40;
+        private const int DpbSectorNumber = 15;    // the sixteenth sector, numbered from zero
+        private const int DpbTracksByte = 124;     // tracks per side, in the sector's data
+
+        //How many tracks the disk itself says it has, read from the disk parameter block
+        //in track 0's sixteenth sector. Zero - an unformatted or unreadable track 0, or
+        //the stock setting - means the stock forty.
+        private static int DeclaredTracks(Disk probe)
+        {
+            foreach (var sector in probe.FindSoftSectors(true))
+            {
+                if (sector.trackNo == 0 && sector.sectorNo == DpbSectorNumber)
+                {
+                    var tracks = sector.data[DpbTracksByte];
+                    return tracks == 0 ? StockTrackCount : tracks;
+                }
+            }
+            return StockTrackCount;
+        }
+
         //A blank disk in the shape of the medium, so copying the medium's bytes into it
         //cannot truncate a disk that outgrew the stock geometry.
         private static Disk NewCandidate(IMemoryAccessor medium)
@@ -266,21 +317,41 @@ namespace VzEmulator.Peripherals
             report.Writable = problems.Count() == 0;
             report.Problems = Join(problems);
             if (report.Writable)
-                report.Summary = $"Converted {report.CompleteTracks} tracks, {report.SectorsFound} sectors.";
+                report.Summary = $"Converted {report.CompleteTracks} tracks, {report.SectorsFound} sectors." + DroppedNote(report.TracksDropped);
             else
-                report.Summary = "This disk cannot be written as a disk image: " + report.Problems;
+                report.Summary = "This disk cannot be written as a disk image: " + report.Problems + DroppedNote(report.TracksDropped);
             return report;
+        }
+
+        //The over-read the disk parameter block allows the conversion to drop, said back
+        //in the summary, so the tracks that are not there are not a mystery.
+        private static string DroppedNote(int tracksDropped)
+        {
+            return tracksDropped > 0
+                ? $" {tracksDropped} captured tracks past the disk's declared count were dropped as over-read."
+                : "";
         }
 
         //Writes the medium out as a .dsk. The caller decides whether to: Analyse says whether
         //the result would be complete, and a partial write is the user's choice, stated back.
         public static int WriteDiskImage(FluxDisk medium, string dskFileName)
         {
+            //The same clamping the layout analysis applied, read from the same block on the
+            //same decoded bytes, so the report that cleared this write and the image it
+            //produces describe the same disk: tracks past the count the disk parameter block
+            //declares are over-read, and the image does not need them.
+            var contents = medium.DecodedContents;
+            var probe = new Disk();
+            probe.Reshape(Math.Max(1, medium.Tracks), medium.TrackLength, medium.SectorsPerTrack);
+            probe.SetContents(0, contents);
+            var declared = DeclaredTracks(probe);
+            var tracks = Math.Min(declared > StockTrackCount ? declared : StockTrackCount, medium.Tracks);
+
             var candidate = new Disk();
             //The candidate takes the medium's shape before its bytes go in: DecodedContents
             //is as long as the medium is, and the stock buffer would cut the tail off.
-            candidate.Reshape(medium.Tracks, medium.TrackLength, medium.SectorsPerTrack);
-            candidate.SetContents(0, medium.DecodedContents);
+            candidate.Reshape(tracks, medium.TrackLength, medium.SectorsPerTrack);
+            candidate.SetContents(0, contents);
             //The same sector search as the layout analysis, so a medium that was described as
             //holding sectors has every one of them here.
             var sectors = candidate.FindSoftSectors(true).ToList();
@@ -291,7 +362,7 @@ namespace VzEmulator.Peripherals
         public static string PartialSummary(DiskConversionReport report, int sectorsWritten)
         {
             return $"Wrote {sectorsWritten} sectors of the {report.SectorsFound} the capture holds. "
-                    + $"The disk is not complete: {report.Problems}";
+                    + $"The disk is not complete: {report.Problems}" + DroppedNote(report.TracksDropped);
         }
 
         //The other direction. A disk image holds encoded bytes, so the flux written here is the
