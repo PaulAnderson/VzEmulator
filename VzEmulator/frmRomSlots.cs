@@ -6,17 +6,21 @@ using System.Windows.Forms;
 namespace VzEmulator
 {
     //What is plugged into each ROM socket, and where the sockets sit in the 64K map. Each
-    //row picks a file for one socket - the main ROM at 0x0000, the optional DOS ROM at
-    //0x4000, the optional extra ROM at 0x6000 - and Apply & Reset hands the combination to
-    //the machine and restarts it. The map is redrawn from the sockets after every change,
-    //so it shows the image the machine is about to run with, including the overwrite a DOS
-    //ROM makes into a combined 24K main ROM.
+    //row picks a file for one socket - the main ROM at 0x0000 (it may overflow past 0x4000
+    //and even 0x6000), the optional DOS ROM at 0x4000 (up to 0x2800, spilling into the
+    //extra socket), the optional extra ROM at 0x6000 - and Apply & Reset hands the
+    //combination to the machine and restarts it. The map is redrawn from the sockets after
+    //every change, colouring each cell with the ROM that actually provides those bytes, so
+    //it shows the image the machine is about to run with, overflow and overwrites included.
+    //Each socket can also be marked writable for development: the machine then lets the cpu
+    //write its edits straight into the ROM area, and Export ROM saves what memory holds.
     public class frmRomSlots : Form
     {
         private MachinePresenter presenter;
 
         private readonly CheckBox loadDosCheckBox;
         private readonly Label[] slotFileLabels;
+        private readonly CheckBox[] writableCheckBoxes;
         private readonly Label warningLabel;
         private readonly Label errorLabel;
         private readonly MemoryMapPanel memoryMap;
@@ -26,11 +30,14 @@ namespace VzEmulator
         private readonly Button clearMainButton;
         private readonly Button clearDosButton;
         private readonly Button clearExtraButton;
+        private readonly CheckBox includeMainCheckBox;
+        private readonly CheckBox includeDosCheckBox;
+        private readonly CheckBox includeExtraCheckBox;
 
         public MachinePresenter Presenter
         {
             get { return presenter; }
-            set { presenter = value; RefreshSlots(); }
+            set { presenter = value; SyncWritableCheckBoxes(); RefreshSlots(); }
         }
 
         //The Development menu's Dos Rom checkbox is the same switch as the Load DOS ROM
@@ -47,19 +54,20 @@ namespace VzEmulator
             StartPosition = FormStartPosition.CenterParent;
 
             var titleLabel = new Label { Text = "ROM Sockets", Font = new Font(Font.FontFamily, 12F, FontStyle.Bold), Location = new Point(12, 9), AutoSize = true };
+            var writableHeader = new Label { Text = "Writable:", ForeColor = Color.DimGray, Location = new Point(645, 18), AutoSize = true };
 
-            var mainTitle = new Label { Text = "Main ROM - 0000-3FFF (16K socket, also takes a combined 24K ROM)", Location = new Point(14, 36), AutoSize = true };
+            var mainTitle = new Label { Text = "Main ROM - from 0000, up to 0x6800 (overflow fills the sockets below)", Location = new Point(14, 36), AutoSize = true };
             slotFileLabels = new Label[3];
             slotFileLabels[0] = new Label { Text = "(nothing loaded)", Location = new Point(14, 55), AutoSize = true };
-            browseMainButton = MakeButton("Browse...", 430, 52, 90);
-            clearMainButton = MakeButton("Clear", 530, 52, 75);
+            browseMainButton = MakeButton("Browse...", 460, 52, 90);
+            clearMainButton = MakeButton("Clear", 560, 52, 75);
             browseMainButton.Click += BrowseButton_Click;
             clearMainButton.Click += ClearButton_Click;
 
-            var dosTitle = new Label { Text = "DOS ROM (optional) - 4000-5FFF", Location = new Point(14, 98), AutoSize = true };
+            var dosTitle = new Label { Text = "DOS ROM (optional) - from 4000, up to 0x2800 (overflow fills the extra socket)", Location = new Point(14, 98), AutoSize = true };
             slotFileLabels[1] = new Label { Text = "(nothing loaded)", Location = new Point(14, 117), AutoSize = true };
-            browseDosButton = MakeButton("Browse...", 430, 114, 90);
-            clearDosButton = MakeButton("Clear", 530, 114, 75);
+            browseDosButton = MakeButton("Browse...", 460, 114, 90);
+            clearDosButton = MakeButton("Clear", 560, 114, 75);
             browseDosButton.Click += BrowseButton_Click;
             clearDosButton.Click += ClearButton_Click;
 
@@ -68,25 +76,47 @@ namespace VzEmulator
 
             var extraTitle = new Label { Text = "Extra ROM (optional) - 6000-67FF", Location = new Point(14, 168), AutoSize = true };
             slotFileLabels[2] = new Label { Text = "(nothing loaded)", Location = new Point(14, 187), AutoSize = true };
-            browseExtraButton = MakeButton("Browse...", 430, 184, 90);
-            clearExtraButton = MakeButton("Clear", 530, 184, 75);
+            browseExtraButton = MakeButton("Browse...", 460, 184, 90);
+            clearExtraButton = MakeButton("Clear", 560, 184, 75);
             browseExtraButton.Click += BrowseButton_Click;
             clearExtraButton.Click += ClearButton_Click;
 
-            warningLabel = new Label { Text = "", ForeColor = Color.Firebrick, Location = new Point(14, 216), Size = new Size(592, 34) };
+            writableCheckBoxes = new CheckBox[3];
+            for (var i = 0; i < writableCheckBoxes.Length; i++)
+            {
+                writableCheckBoxes[i] = new CheckBox { Text = "writable", Location = new Point(645, 55 + i * 62), AutoSize = true };
+                writableCheckBoxes[i].CheckedChanged += WritableCheckBox_CheckedChanged;
+            }
+
+            warningLabel = new Label { Text = "", ForeColor = Color.Firebrick, Location = new Point(14, 214), Size = new Size(716, 34) };
 
             var mapTitle = new Label { Text = "Where the ROMs plug into the memory map", Location = new Point(14, 252), AutoSize = true };
-            memoryMap = new MemoryMapPanel { Location = new Point(14, 270), Size = new Size(592, 268), BorderStyle = BorderStyle.FixedSingle };
+            memoryMap = new MemoryMapPanel { Location = new Point(14, 270), Size = new Size(716, 290), BorderStyle = BorderStyle.FixedSingle };
 
-            errorLabel = new Label { Text = "", ForeColor = Color.Firebrick, Location = new Point(14, 544), Size = new Size(592, 18), AutoSize = false };
+            var exportHint = new Label
+            {
+                Text = "Export saves the ROM areas as memory currently holds them - edits to writable regions included; unchecked regions are zeroed.",
+                ForeColor = Color.DimGray,
+                Location = new Point(14, 564),
+                AutoSize = true
+            };
+            errorLabel = new Label { Text = "", ForeColor = Color.Firebrick, Location = new Point(14, 582), Size = new Size(716, 16), AutoSize = false };
 
-            var applyButton = new Button { Text = "Apply & Reset", Location = new Point(350, 568), Size = new Size(120, 30) };
+            var exportButton = new Button { Text = "Export ROM...", Location = new Point(14, 602), Size = new Size(130, 30) };
+            exportButton.Click += ExportButton_Click;
+            var includeLabel = new Label { Text = "Include:", Location = new Point(156, 608), AutoSize = true };
+            includeMainCheckBox = new CheckBox { Text = "Main", Location = new Point(206, 606), AutoSize = true, Checked = true };
+            includeDosCheckBox = new CheckBox { Text = "DOS", Location = new Point(262, 606), AutoSize = true, Checked = true };
+            includeExtraCheckBox = new CheckBox { Text = "Extra", Location = new Point(316, 606), AutoSize = true, Checked = true };
+
+            var applyButton = new Button { Text = "Apply & Reset", Location = new Point(470, 602), Size = new Size(120, 30) };
             applyButton.Click += ApplyButton_Click;
-            var closeButton = new Button { Text = "Close", Location = new Point(486, 568), Size = new Size(100, 30) };
+            var closeButton = new Button { Text = "Close", Location = new Point(606, 602), Size = new Size(110, 30) };
             closeButton.Click += (sender, e) => Close();
             CancelButton = closeButton;
 
             Controls.Add(titleLabel);
+            Controls.Add(writableHeader);
             Controls.Add(mainTitle);
             Controls.Add(slotFileLabels[0]);
             Controls.Add(browseMainButton);
@@ -100,14 +130,22 @@ namespace VzEmulator
             Controls.Add(slotFileLabels[2]);
             Controls.Add(browseExtraButton);
             Controls.Add(clearExtraButton);
+            foreach (var checkbox in writableCheckBoxes)
+                Controls.Add(checkbox);
             Controls.Add(warningLabel);
             Controls.Add(mapTitle);
             Controls.Add(memoryMap);
+            Controls.Add(exportHint);
             Controls.Add(errorLabel);
+            Controls.Add(exportButton);
+            Controls.Add(includeLabel);
+            Controls.Add(includeMainCheckBox);
+            Controls.Add(includeDosCheckBox);
+            Controls.Add(includeExtraCheckBox);
             Controls.Add(applyButton);
             Controls.Add(closeButton);
 
-            ClientSize = new Size(612, 610);
+            ClientSize = new Size(740, 648);
         }
 
         private static Button MakeButton(string text, int x, int y, int width)
@@ -161,8 +199,16 @@ namespace VzEmulator
             presenter.DosRomPresent = loadDosCheckBox.Checked;
             if (DosRomMenuItem != null)
                 DosRomMenuItem.Checked = loadDosCheckBox.Checked;
-            memoryMap.SetState(presenter.Roms, presenter.DosRomPresent);
-            UpdateWarning();
+            RefreshDisplay();
+        }
+
+        private void WritableCheckBox_CheckedChanged(object sender, EventArgs e)
+        {
+            if (presenter == null)
+                return;
+            var box = (CheckBox)sender;
+            var region = writableCheckBoxes[0] == box ? 0 : writableCheckBoxes[1] == box ? 1 : 2;
+            presenter.SetRomRegionWritable(region, box.Checked);
         }
 
         private void ApplyButton_Click(object sender, EventArgs e)
@@ -180,26 +226,103 @@ namespace VzEmulator
             }
         }
 
+        private void ExportButton_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                using (var dialog = new SaveFileDialog())
+                {
+                    dialog.Title = "Save the edited ROM";
+                    dialog.Filter = "ROM files (*.rom;*.bin)|*.rom;*.bin|All files (*.*)|*.*";
+                    dialog.FileName = "EditedRom.rom";
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                        return;
+                    presenter.ExportEditedRom(dialog.FileName,
+                        includeMainCheckBox.Checked, includeDosCheckBox.Checked, includeExtraCheckBox.Checked);
+                    errorLabel.Text = "";
+                    if (StatusCallback != null)
+                        StatusCallback(string.Format("Edited ROM saved to {0}", Path.GetFileName(dialog.FileName)));
+                }
+            }
+            catch (Exception ex)
+            {
+                errorLabel.Text = ex.Message;
+            }
+        }
+
+        private void SyncWritableCheckBoxes()
+        {
+            if (presenter == null)
+                return;
+            for (var i = 0; i < writableCheckBoxes.Length; i++)
+            {
+                writableCheckBoxes[i].CheckedChanged -= WritableCheckBox_CheckedChanged;
+                writableCheckBoxes[i].Checked = presenter.RomRegionWritable(i);
+                writableCheckBoxes[i].CheckedChanged += WritableCheckBox_CheckedChanged;
+            }
+        }
+
         private void RefreshSlots()
         {
             if (presenter == null || IsDisposed)
                 return;
-            var roms = presenter.Roms;
             loadDosCheckBox.CheckedChanged -= LoadDosCheckBox_CheckedChanged;
             loadDosCheckBox.Checked = presenter.DosRomPresent;
             loadDosCheckBox.CheckedChanged += LoadDosCheckBox_CheckedChanged;
-            SetFileLabel(0, roms.MainFileName, roms.MainLength, roms.MainLoaded);
-            SetFileLabel(1, roms.DosFileName, roms.DosLength, roms.DosLoaded);
-            SetFileLabel(2, roms.ExtraFileName, roms.ExtraLength, roms.ExtraLoaded);
-            memoryMap.SetState(roms, presenter.DosRomPresent);
+            RefreshDisplay();
+        }
+
+        private void RefreshDisplay()
+        {
+            UpdateSlotLabels();
+            memoryMap.SetState(presenter.Roms, presenter.DosRomPresent);
             UpdateWarning();
         }
 
-        private void SetFileLabel(int slot, string fileName, int length, bool loaded)
+        //What each row says about its socket. A socket holding no file of its own still says
+        //how much of it another socket's overflow fills, and a socket holding a file too big
+        //for it says how much spills onward.
+        private void UpdateSlotLabels()
         {
-            slotFileLabels[slot].Text = loaded
-                ? string.Format("{0} ({1} bytes)", Path.GetFileName(fileName), length)
-                : "(nothing loaded)";
+            var roms = presenter.Roms;
+            var dosEnabled = presenter.DosRomPresent;
+
+            if (roms.MainLoaded)
+            {
+                var text = string.Format("{0} ({1} bytes)", Path.GetFileName(roms.MainFileName), roms.MainLength);
+                slotFileLabels[0].Text = text;
+            }
+            else
+                slotFileLabels[0].Text = "(nothing loaded)";
+
+            if (roms.DosLoaded)
+            {
+                var text = string.Format("{0} ({1} bytes)", Path.GetFileName(roms.DosFileName), roms.DosLength);
+                var intoExtra = roms.DosBytesIntoExtraArea(dosEnabled);
+                slotFileLabels[1].Text = intoExtra > 0
+                    ? string.Format("{0}, {1} bytes overflow into the extra socket", text, intoExtra)
+                    : text;
+            }
+            else
+            {
+                var mainIntoDos = roms.MainBytesIntoDosArea(dosEnabled);
+                slotFileLabels[1].Text = mainIntoDos > 0
+                    ? string.Format("{0} bytes overflow from Main ROM", mainIntoDos)
+                    : "(nothing loaded)";
+            }
+
+            if (roms.ExtraLoaded)
+                slotFileLabels[2].Text = string.Format("{0} ({1} bytes)", Path.GetFileName(roms.ExtraFileName), roms.ExtraLength);
+            else
+            {
+                var mainIntoExtra = roms.MainBytesIntoExtraArea;
+                var dosIntoExtra = roms.DosBytesIntoExtraArea(dosEnabled);
+                slotFileLabels[2].Text = mainIntoExtra > 0
+                    ? string.Format("{0} bytes overflow from Main ROM", mainIntoExtra)
+                    : dosIntoExtra > 0
+                        ? string.Format("{0} bytes overflow from DOS ROM", dosIntoExtra)
+                        : "(nothing loaded)";
+            }
         }
 
         private void UpdateWarning()
@@ -207,14 +330,20 @@ namespace VzEmulator
             if (presenter == null)
                 return;
             var roms = presenter.Roms;
-            warningLabel.Text = presenter.DosRomPresent && roms.DosOverwritesMainRom
-                ? "The main ROM is a combined 24K ROM and already contains 0x4000-0x5FFF; the DOS ROM will overwrite that part of it."
-                : "";
+            var warnings = "";
+            if (presenter.DosRomPresent && roms.DosOverwritesMainRom)
+                warnings += "The main ROM already contains 0x4000-0x5FFF and the DOS ROM will overwrite that part of it. ";
+            var intoExtra = roms.MainBytesIntoExtraArea;
+            if (intoExtra > 0)
+                warnings += string.Format("The main ROM overflows {0} bytes past 0x6000 into the extra socket{1}.",
+                    intoExtra, roms.ExtraLoaded ? ", where the extra ROM overwrites it" : "");
+            warningLabel.Text = warnings;
         }
 
         //A 64K memory map: sixteen 4K rows of four 1K cells, addresses increasing
-        //downwards. A coloured cell is ROM the machine will actually see; a pale cell is
-        //socket area holding nothing, or holding less than the socket's full span.
+        //downwards. A coloured cell is ROM the machine will actually see - coloured by which
+        //socket provides those bytes, so main ROM overflowing into the DOS or extra area
+        //stays green - and a pale cell is socket area holding nothing.
         private class MemoryMapPanel : Panel
         {
             private const int CellWidth = 30;
@@ -279,71 +408,127 @@ namespace VzEmulator
             {
                 if (!hasState)
                     return RamGrey;
-                var inImage = AddressHasRom(address);
                 if (address < RomSlots.DosStart)
-                    return inImage ? MainColour : PaleMain;
+                    return ProviderOf(address) == 0 ? MainColour : PaleMain;
                 if (address < RomSlots.ExtraStart)
                 {
                     if (!dosEnabled)
                         return RamGrey; //the DOS area is cleared when the DOS ROM is disabled
-                    return inImage ? DosColour : PaleDos;
+                    var provider = ProviderOf(address);
+                    if (provider == 1)
+                        return DosColour;
+                    return provider == 0 ? MainColour : PaleDos;
                 }
                 if (address <= VzConstants.RomExtraEnd)
-                    return inImage ? ExtraColour : PaleExtra;
+                {
+                    var provider = ProviderOf(address);
+                    if (provider == 2)
+                        return ExtraColour;
+                    if (provider == 1)
+                        return DosColour; //DOS ROM overflow filling the extra socket
+                    return provider == 0 ? MainColour : PaleExtra;
+                }
                 if (address <= VzConstants.OutputLatchAndKbEnd)
                     return LatchGrey;
                 return RamGrey;
             }
 
-            //Whether an address holds ROM bytes in the image BuildImage would produce -
-            //the same order the image is assembled in: main first, DOS over it, extra last.
-            private bool AddressHasRom(ushort address)
+            //Which socket provides the bytes at an address in the image BuildImage would
+            //produce - 0 main, 1 DOS, 2 extra, -1 none - in the order the image is
+            //assembled: main first, DOS over it, extra last.
+            private int ProviderOf(ushort address)
             {
                 if (address >= RomSlots.ExtraStart)
-                    return roms.ExtraLoaded && address < RomSlots.ExtraStart + roms.ExtraLength;
+                {
+                    if (roms.ExtraLoaded && address < RomSlots.ExtraStart + roms.ExtraLength)
+                        return 2;
+                    //a DOS ROM bigger than its socket spills here, over the main ROM's overflow
+                    if (dosEnabled && roms.DosLoaded && address < RomSlots.DosStart + roms.DosLength)
+                        return 1;
+                    return roms.MainLoaded && address < roms.MainLength ? 0 : -1;
+                }
                 if (address >= RomSlots.DosStart)
                 {
                     if (!dosEnabled)
-                        return false;
+                        return -1;
                     if (roms.DosLoaded && address < RomSlots.DosStart + roms.DosLength)
-                        return true;
-                    return roms.MainLoaded && address < roms.MainLength;
+                        return 1;
+                    return roms.MainLoaded && address < roms.MainLength ? 0 : -1;
                 }
-                return roms.MainLoaded && address < roms.MainLength;
+                return roms.MainLoaded && address < roms.MainLength ? 0 : -1;
             }
 
-            //The socket names beside the rows they occupy, with the file in each socket.
+            //The socket names beside the rows they occupy, with the file in each socket or
+            //how much of it another socket's overflow fills. The lines stack from the top of
+            //each band so a one-row band's name cannot land on the band above its detail.
             private void DrawBandLabels(Graphics g, Font font, Brush brush)
             {
                 if (!hasState)
                     return;
                 var x = GridLeft + Columns * CellWidth + 12;
-                DrawBand(g, font, brush, x, 0x0000, 0x3FFF, "Main ROM", SlotText(roms.MainFileName, roms.MainLength, roms.MainLoaded, 0x4000));
-                DrawBand(g, font, brush, x, 0x4000, 0x5FFF, dosEnabled ? "DOS ROM" : "DOS ROM (disabled)",
-                    dosEnabled ? SlotText(roms.DosFileName, roms.DosLength, roms.DosLoaded, 0x2000) : "cleared");
-                DrawBand(g, font, brush, x, 0x6000, 0x67FF, "Extra ROM", SlotText(roms.ExtraFileName, roms.ExtraLength, roms.ExtraLoaded, 0x800));
+                DrawBand(g, font, brush, x, 0x0000, "Main ROM", MainBandDetail());
+                DrawBand(g, font, brush, x, 0x4000, dosEnabled ? "DOS ROM" : "DOS ROM (disabled)", DosBandDetail());
+                DrawBand(g, font, brush, x, 0x6000, "Extra ROM", ExtraBandDetail());
             }
 
-            private static string SlotText(string fileName, int length, bool loaded, int socketSize)
+            private string MainBandDetail()
             {
-                if (!loaded)
+                if (!roms.MainLoaded)
                     return "(empty socket)";
-                var text = string.Format("{0} - {1} bytes", Path.GetFileName(fileName), length);
-                if (length < socketSize)
-                    text += " (rest of socket zero)";
+                var text = string.Format("{0} - {1} bytes", Path.GetFileName(roms.MainFileName), roms.MainLength);
+                var intoDos = roms.MainBytesIntoDosArea(dosEnabled);
+                var intoExtra = roms.MainBytesIntoExtraArea;
+                if (intoDos > 0 && intoExtra > 0)
+                    text += ", fills the DOS and extra sockets";
+                else if (intoDos > 0)
+                    text += ", fills the DOS socket";
+                else if (intoExtra > 0)
+                    text += ", fills the extra socket";
+                else if (roms.MainLength < 0x4000)
+                    text += " (rest of the socket zero)";
                 return text;
             }
 
-            private static void DrawBand(Graphics g, Font font, Brush brush, int x, int start, int end, string name, string detail)
+            private string DosBandDetail()
+            {
+                if (!dosEnabled)
+                    return "cleared";
+                if (roms.DosLoaded)
+                {
+                    var text = string.Format("{0} - {1} bytes", Path.GetFileName(roms.DosFileName), roms.DosLength);
+                    if (roms.DosLength > RomSlots.DosSize)
+                        text += string.Format(", {0} bytes overflow into extra", roms.DosBytesIntoExtraArea(dosEnabled));
+                    else if (roms.DosLength < RomSlots.DosSize)
+                        text += " (rest of socket zero)";
+                    return text;
+                }
+                var mainIntoDos = roms.MainBytesIntoDosArea(dosEnabled);
+                return mainIntoDos > 0
+                    ? string.Format("{0} bytes overflow from Main ROM", mainIntoDos)
+                    : "(empty socket)";
+            }
+
+            private string ExtraBandDetail()
+            {
+                if (roms.ExtraLoaded)
+                    return string.Format("{0} - {1} bytes", Path.GetFileName(roms.ExtraFileName), roms.ExtraLength);
+                var mainIntoExtra = roms.MainBytesIntoExtraArea;
+                if (mainIntoExtra > 0)
+                    return string.Format("{0} bytes overflow from Main ROM", mainIntoExtra);
+                var dosIntoExtra = roms.DosBytesIntoExtraArea(dosEnabled);
+                return dosIntoExtra > 0
+                    ? string.Format("{0} bytes overflow from DOS ROM", dosIntoExtra)
+                    : "(empty socket)";
+            }
+
+            private static void DrawBand(Graphics g, Font font, Brush brush, int x, int start, string name, string detail)
             {
                 var top = GridTop + (start / 0x1000) * CellHeight;
-                var bottom = GridTop + (end / 0x1000 + 1) * CellHeight;
-                var middle = (top + bottom) / 2;
                 using (var nameFont = new Font(font, FontStyle.Bold))
                 using (var nameBrush = new SolidBrush(Color.FromArgb(50, 50, 55)))
                 {
-                    g.DrawString(name, nameFont, nameBrush, x, middle - font.Height - 1);
-                    g.DrawString(detail, font, brush, x, middle + 1);
+                    g.DrawString(name, nameFont, nameBrush, x, top + 2);
+                    g.DrawString(detail, font, brush, x, top + 2 + nameFont.Height + 2);
                 }
             }
 

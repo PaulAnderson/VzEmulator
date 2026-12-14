@@ -10,9 +10,15 @@ namespace VzEmulator
     public class RomSlots
     {
         public const int MainStart = 0x0000;
-        public const int MainMaxSize = 0x6000; //16K socket; a combined 24K ROM fills it to 0x5FFF
+        //The main socket takes anything up to the end of the extra socket: a combined 24K ROM
+        //fills it to 0x5FFF, and a ROM bigger than that spills its overflow into the DOS and
+        //extra sockets below, the same span a 16K + 8K pair would fill.
+        public const int MainMaxSize = 0x6800;
         public const int DosStart = 0x4000;
         public const int DosSize = 0x2000;
+        //The DOS socket likewise spills up to 0x2800 - 0x4000 through 0x67FF into the extra
+        //socket's span - before it is too big to fit anywhere.
+        public const int DosMaxSize = 0x2800;
         public const int ExtraStart = 0x6000;
         public const int ExtraSize = 0x0800;
         public const int ImageSize = 0x6800; //up to the end of the extra socket
@@ -69,7 +75,7 @@ namespace VzEmulator
 
         public void SetDos(string fileName)
         {
-            dosContent = ReadSlot(fileName, DosSize, "DOS ROM", DosSize.ToString("X4"));
+            dosContent = ReadSlot(fileName, DosMaxSize, "DOS ROM", DosMaxSize.ToString("X4"));
             dosFileName = dosContent == null ? null : fileName;
         }
 
@@ -93,16 +99,19 @@ namespace VzEmulator
         }
 
         //The bytes the machine would see at 0x0000-0x67FF with these sockets: the main ROM
-        //from 0x0000 (a combined 24K ROM fills the whole span), then the DOS ROM over it at
-        //0x4000 when one is loaded and enabled, then the extra ROM at 0x6000. With the DOS
-        //ROM disabled the 0x4000-0x5FFF area is cleared, as the Dos Rom checkbox always did.
+        //from 0x0000 (it fills the whole span when big enough), then the DOS ROM over it at
+        //0x4000 when one is loaded and enabled, then the extra ROM at 0x6000. Each ROM loads
+        //over whatever the previous ones left, so an explicitly plugged socket always wins
+        //the overlap. With the DOS ROM disabled the 0x4000-0x5FFF area is cleared, as the
+        //Dos Rom checkbox always did - main ROM overflow past 0x6000 still reaches the extra
+        //socket, the DOS disable only covers the DOS socket's own span.
         public byte[] BuildImage(bool dosEnabled)
         {
             var image = new byte[ImageSize];
             if (mainContent != null)
                 Array.Copy(mainContent, 0, image, MainStart, Math.Min(mainContent.Length, ImageSize));
             if (dosEnabled && dosContent != null)
-                Array.Copy(dosContent, 0, image, DosStart, Math.Min(dosContent.Length, DosSize));
+                Array.Copy(dosContent, 0, image, DosStart, Math.Min(dosContent.Length, DosMaxSize));
             if (extraContent != null)
                 Array.Copy(extraContent, 0, image, ExtraStart, Math.Min(extraContent.Length, ExtraSize));
             if (!dosEnabled)
@@ -115,6 +124,38 @@ namespace VzEmulator
         public bool DosOverwritesMainRom
         {
             get { return dosContent != null && mainContent != null && mainContent.Length > 0x4000; }
+        }
+
+        //How much of the 0x4000-0x5FFF span the main ROM fills from its own overflow - zero
+        //unless the main ROM runs past 0x4000, and only meaningful while the DOS ROM is
+        //enabled, since disabling it clears that area from the image.
+        public int MainBytesIntoDosArea(bool dosEnabled)
+        {
+            if (!dosEnabled || mainContent == null)
+                return 0;
+            return Math.Max(0, Math.Min(mainContent.Length, DosStart + DosSize) - DosStart);
+        }
+
+        //How much of the 0x6000-0x67FF span the main ROM fills from its own overflow. This
+        //ignores the DOS enable: main ROM bytes past 0x6000 reach the image either way, they
+        //are just overwritten wherever an extra ROM is also loaded.
+        public int MainBytesIntoExtraArea
+        {
+            get
+            {
+                if (mainContent == null)
+                    return 0;
+                return Math.Max(0, Math.Min(mainContent.Length, ImageSize) - ExtraStart);
+            }
+        }
+
+        //How much of the 0x6000-0x67FF span the DOS ROM fills from its own overflow - the
+        //bytes of a DOS ROM loaded past its 0x2000 socket that spill into the extra socket.
+        public int DosBytesIntoExtraArea(bool dosEnabled)
+        {
+            if (!dosEnabled || dosContent == null)
+                return 0;
+            return Math.Max(0, Math.Min(dosContent.Length, ImageSize - DosStart) - DosSize);
         }
     }
 }

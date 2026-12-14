@@ -14,6 +14,9 @@ namespace VzEmulator
     {
         private RomSlots roms;
         private bool dosRomPresent = true;
+        //Per-socket write gates: false keeps a populated socket read-only like masked ROM,
+        //true lets the cpu write its development edits straight into the ROM area.
+        private readonly bool[] romRegionWritable = { false, false, false };
         private Timer watchTimer;
         private Timer debugTimer;
 
@@ -503,18 +506,81 @@ namespace VzEmulator
         //straight from here, so there is no second copy of the state to keep in step.
         public RomSlots Roms { get { return roms; } }
 
-        //Build the ROM image from the sockets and give it to the machine, with the extra
-        //socket write-protected while a ROM is in it. Setup on a running machine asks for
-        //a reset, so applying new sockets restarts the machine just like pressing Reset.
+        //Build the ROM image from the sockets and give it to the machine. Setup on a running
+        //machine asks for a reset, so applying new sockets restarts the machine just like
+        //pressing Reset.
         private void ApplyRomImage()
         {
-            _machine.SetExtraRomWriteProtected(roms.ExtraLoaded);
+            PushRomRegionWritability();
             _machine.Setup(roms.BuildImage(dosRomPresent));
         }
 
         internal void ApplyRomSlots()
         {
             ApplyRomImage();
+        }
+
+        //A populated socket blocks writes unless its region has been marked writable; an
+        //empty extra socket is ordinary RAM, as it always was.
+        private void PushRomRegionWritability()
+        {
+            _machine.SetRomRegionWritable(0, romRegionWritable[0]);
+            _machine.SetRomRegionWritable(1, romRegionWritable[1]);
+            _machine.SetRomRegionWritable(2, romRegionWritable[2] || !roms.ExtraLoaded);
+        }
+
+        public void SetRomRegionWritable(int region, bool writable)
+        {
+            romRegionWritable[region] = writable;
+            PushRomRegionWritability();
+        }
+
+        public bool RomRegionWritable(int region)
+        {
+            return romRegionWritable[region];
+        }
+
+        //The edited ROM as it exists in memory right now - the sockets only hold what was
+        //applied, and anything the machine wrote to a writable region lives here. Regions
+        //not selected for export are zeroed. The result is 0x6800 bytes, so it fits the
+        //main socket and can be plugged straight back in.
+        public void ExportEditedRom(string fileName, bool includeMain, bool includeDos, bool includeExtra)
+        {
+            // size the contents according to the selected slots
+            int startAddress = 0;
+            int endAddress = RomSlots.ExtraStart + RomSlots.ExtraSize;
+            int exportSize = endAddress - startAddress;
+
+            if (includeMain)
+            {
+                if (includeExtra) 
+                    endAddress = RomSlots.ExtraStart + RomSlots.ExtraSize;
+                else if (includeDos)
+                        endAddress = RomSlots.DosStart + RomSlots.DosSize;
+                else
+                    endAddress = RomSlots.MainStart + RomSlots.DosStart-1;
+            } else
+            {
+                if (includeDos)
+                {
+                    startAddress = RomSlots.DosStart;
+                    if (includeExtra)
+                        endAddress = RomSlots.ExtraStart + RomSlots.ExtraSize;
+                    else
+                        endAddress = RomSlots.DosStart + RomSlots.DosSize;
+                }
+                else
+                {
+                    startAddress = RomSlots.ExtraStart;
+                    if (includeExtra)
+                        endAddress = RomSlots.ExtraStart + RomSlots.ExtraSize;
+                    else
+                        throw new ArgumentException("At least one ROM must be included in the export.");
+                }
+            }
+
+            var contents = _machine.Cpu.Memory.GetContents(startAddress, endAddress - startAddress);
+            fileIo.WriteFile(fileName, contents);
         }
 
         internal void SetClockSync(bool clockSynced)

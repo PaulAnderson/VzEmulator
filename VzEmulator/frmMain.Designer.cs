@@ -56,6 +56,7 @@
             this.pauseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.unPauseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.execMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.romsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.displayToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.integerScalingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.smoothingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -349,7 +350,8 @@
             this.startToolStripMenuItem,
             this.pauseToolStripMenuItem,
             this.unPauseToolStripMenuItem,
-            this.execMachinecodeProgramToolStripMenuItem});
+            this.execMachinecodeProgramToolStripMenuItem,
+            this.romsToolStripMenuItem});
             this.emulationToolStripMenuItem.Name = "emulationToolStripMenuItem";
             this.emulationToolStripMenuItem.Size = new System.Drawing.Size(107, 30);
             this.emulationToolStripMenuItem.Text = "Emulation";
@@ -387,6 +389,13 @@
             this.execMachinecodeProgramToolStripMenuItem.Size = new System.Drawing.Size(340, 34);
             this.execMachinecodeProgramToolStripMenuItem.Text = "Exec machine-code program";
             this.execMachinecodeProgramToolStripMenuItem.Click += new System.EventHandler(this.execMachinecodeProgramToolStripMenuItem_Click);
+            //
+            // romsToolStripMenuItem
+            //
+            this.romsToolStripMenuItem.Name = "romsToolStripMenuItem";
+            this.romsToolStripMenuItem.Size = new System.Drawing.Size(340, 34);
+            this.romsToolStripMenuItem.Text = "ROMs...";
+            this.romsToolStripMenuItem.Click += new System.EventHandler(this.romsToolStripMenuItem_Click);
             // 
             // displayToolStripMenuItem
             // 
@@ -960,6 +969,7 @@
         private System.Windows.Forms.ToolStripMenuItem pauseToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem unPauseToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem execMachinecodeProgramToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem romsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem integerScalingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem smoothingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem toggleGraphicsModeToolStripMenuItem;

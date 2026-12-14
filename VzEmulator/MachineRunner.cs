@@ -48,7 +48,10 @@ namespace VzEmulator
             //Headless runs stop the CPU at Setup so the caller can mount disks, load programs
             //and install its own stop callback before anything executes (deterministic runs).
             _machine.AutoStartCpu = !headless;
-            _machine.SetExtraRomWriteProtected(roms.ExtraLoaded);
+            //Sockets stay read-only for headless runs; an empty extra socket is ordinary RAM.
+            _machine.SetRomRegionWritable(0, false);
+            _machine.SetRomRegionWritable(1, false);
+            _machine.SetRomRegionWritable(2, roms.ExtraLoaded);
             _machine.Setup(roms.BuildImage(dosRomPresent));
 
             if (!headless)
