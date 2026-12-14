@@ -94,6 +94,9 @@ namespace VzEmulator.Debugger
         private int[] sectorDataAt;
         private readonly List<DiskFile> files = new List<DiskFile>();
         private readonly Dictionary<int, string> fileOfSector = new Dictionary<int, string>();
+        //How many of each file's claimed sectors fail to verify, filled in with the chain
+        //walks. A file the directory chains through never appears; the rest hold a count.
+        private readonly Dictionary<string, int> damagedSectorsByFile = new Dictionary<string, int>();
         private bool[] allocatedSector;
 
         //Starts on the stock geometry, so the arrays are sized and ready even before the
@@ -193,6 +196,16 @@ namespace VzEmulator.Debugger
             return fileOfSector.TryGetValue(track * SectorsPerTrack + slot, out name) ? name : null;
         }
 
+        //How many of the sectors a file's chain claimed do not verify: zero for a file the
+        //directory does not chain through, and for one whose every sector still reads clean.
+        //The Files panel of the drive watcher uses it to mark a file whose data is damaged.
+        public int DamagedSectorsOf(string name)
+        {
+            EnsureScanned();
+            int damaged;
+            return damagedSectorsByFile.TryGetValue(name, out damaged) ? damaged : 0;
+        }
+
         //True when the allocation bitmap marks this sector as handed out, whether or not
         //a directory record leads to it.
         public bool IsAllocated(int track, int slot)
@@ -235,12 +248,31 @@ namespace VzEmulator.Debugger
         {
             files.Clear();
             fileOfSector.Clear();
+            damagedSectorsByFile.Clear();
             Array.Clear(allocatedSector, 0, allocatedSector.Length);
 
             ParseDirectoryRecords();
             foreach (var file in files)
                 WalkFileChain(file);
+            CountDamagedSectors();
             ParseBitmap();
+        }
+
+        //Tallies the claimed sectors that do not verify, per file, once the chain walks have
+        //said which sector belongs to whom. A file whose chain breaks at a damaged sector's
+        //unreadable pointers is undercounted here the same way its claimed sectors are - the
+        //count says which of the sectors the file is known to reach are damaged, not that a
+        //file of that many sectors is entirely there.
+        private void CountDamagedSectors()
+        {
+            foreach (var pair in fileOfSector)
+            {
+                if (sectorStates[pair.Key] != SectorFillState.Damaged)
+                    continue;
+                int damaged;
+                damagedSectorsByFile.TryGetValue(pair.Value, out damaged);
+                damagedSectorsByFile[pair.Value] = damaged + 1;
+            }
         }
 
         private void ParseDirectoryRecords()

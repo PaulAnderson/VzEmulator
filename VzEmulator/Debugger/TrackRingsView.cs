@@ -501,17 +501,38 @@ namespace VzEmulator.Debugger
                 }
             }
 
+            //In the file colour modes a damaged wedge a file claims is painted in the file's
+            //hue, so a file's unreadable sectors would silently look healthy - damage gets
+            //an outline of its own over those, whether or not anything is picked.
+            if (colourMode == RingColourMode.Files | colourMode == RingColourMode.FilesAndData)
+            {
+                using (var damagedPen = new Pen(DiskVisuals.DamagedColour, 1.8f))
+                    for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
+                    {
+                        if (scanner.FileOf(track, slot) == null
+                            || scanner.StateOf(track, slot) != SectorFillState.Damaged)
+                            continue;
+                        g.DrawArc(damagedPen, ringBounds, layout.Starts[slot] - 90f + GapDegrees / 2,
+                            SectorSpan - GapDegrees);
+                    }
+            }
+
             //A file picked from the legend gets a bright outline round every wedge it
-            //claims, so the file's extent reads at a glance in the file colour modes.
+            //claims, so the file's extent reads at a glance in the file colour modes. Its
+            //damaged wedges are outlined in thick red instead: picking an impacted file
+            //picks out exactly which of its sectors are unreadable.
             if (highlightedFile != null
                 & (colourMode == RingColourMode.Files | colourMode == RingColourMode.FilesAndData))
             {
                 using (var highlightPen = new Pen(Color.White, 2.4f))
+                using (var damagedPen = new Pen(DiskVisuals.DamagedColour, 3f))
                     for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
                     {
                         if (highlightedFile != scanner.FileOf(track, slot))
                             continue;
-                        g.DrawArc(highlightPen, ringBounds, layout.Starts[slot] - 90f + GapDegrees / 2,
+                        var pen = scanner.StateOf(track, slot) == SectorFillState.Damaged
+                            ? damagedPen : highlightPen;
+                        g.DrawArc(pen, ringBounds, layout.Starts[slot] - 90f + GapDegrees / 2,
                             SectorSpan - GapDegrees);
                     }
             }

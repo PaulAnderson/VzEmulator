@@ -569,6 +569,15 @@ namespace VzEmulator
                 drive.AttachDriveWatcher(attachedDriveWatcher);
         }
 
+        //The ROM sockets are masked ROM on the real machine, so a populated socket blocks
+        //writes - unless its region has been marked writable for development. Region 0 is
+        //the main socket (0x0000-0x3FFF), 1 the DOS socket (0x4000-0x5FFF) and 2 the extra
+        //socket (0x6000-0x67FF); an empty socket's region should be marked writable.
+        public void SetRomRegionWritable(int region, bool writable)
+        {
+            rom.SetRomRegionWritable(region, writable);
+        }
+
         //Everything a running machine carries over from one program to the next. There were three
         //places that restarted the machine and they did not all reset the same things: the deferred
         //path reset the cpu and the peripherals but not the profiler, and the two Setup paths

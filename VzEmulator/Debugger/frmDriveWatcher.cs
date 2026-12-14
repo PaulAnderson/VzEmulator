@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using VzEmulator.Peripherals;
 
@@ -26,6 +27,9 @@ namespace VzEmulator.Debugger
         private readonly DiskSectorScanner scanner = new DiskSectorScanner();
         private readonly List<string> logLines = new List<string>();
         private readonly List<Color> fileLegendColours = new List<Color>();
+        //Parallel to fileLegendColours, one count per list entry: how many of the file's
+        //claimed sectors do not verify. Non-zero marks the entry red, with the count.
+        private readonly List<int> fileLegendDamaged = new List<int>();
         private readonly Timer animationTimer;
         private double rotationDegrees;
         private string displayedImageName;
@@ -97,6 +101,9 @@ namespace VzEmulator.Debugger
                         scanner.Invalidate();
                         ringView.Invalidate();
                         trackStrip.Invalidate();
+                        //A write can land on a sector a file claims, damaged or mended -
+                        //the list's marks for that file follow.
+                        UpdateFileLegend();
                     }
                     break;
                 case DriveStatusChangeType.ActiveDriveChanged:
@@ -260,8 +267,13 @@ namespace VzEmulator.Debugger
         //key to the platter.
         private void UpdateFileLegend()
         {
+            //The rebuild drops the list's selection, which would lift the rings' outline of
+            //the picked file; put it back where it was so the pick survives a write or a
+            //remount. Restoring fires the change handler, which re-sets the outline.
+            var selectedIndex = fileLegendListBox.SelectedIndex;
             fileLegendListBox.Items.Clear();
             fileLegendColours.Clear();
+            fileLegendDamaged.Clear();
             var index = colourModeComboBox.SelectedIndex;
             if (index != 2 & index != 3)
             {
@@ -270,14 +282,23 @@ namespace VzEmulator.Debugger
             }
             fileLegendListBox.Visible = true;
 
-            if (scanner.Files.Count == 0)
+            //The scan is lazy - a new image or a write only marks it stale - so it is
+            //forced to finish here, before the list is built from it: left to happen at
+            //the first accessor inside the loop, the scan's rebuild of the file list
+            //would clear the list mid-enumeration. The snapshot then keeps the walk
+            //safe even if some other trigger still rebuilds it during the loop.
+            if (scanner.TrackCount > 0)
+                scanner.StateOf(0, 0);
+            var claimed = scanner.Files.ToArray();
+
+            if (claimed.Length == 0)
             {
                 fileLegendListBox.Items.Add("(no CP/M-DOS directory)");
                 fileLegendColours.Add(Color.FromArgb(120, 120, 128));
                 return;
             }
             var colourByName = new Dictionary<string, Color>();
-            foreach (var file in scanner.Files)
+            foreach (var file in claimed)
             {
                 Color colour;
                 if (!colourByName.TryGetValue(file.Name, out colour))
@@ -288,9 +309,15 @@ namespace VzEmulator.Debugger
                 fileLegendListBox.Items.Add(string.Format("{0,-9} T{1,2} S{2,2} ({3})",
                     file.Name, file.StartTrack, file.StartSector, file.SectorCount));
                 fileLegendColours.Add(colour);
+                fileLegendDamaged.Add(scanner.DamagedSectorsOf(file.Name));
             }
+            if (selectedIndex >= 0 && selectedIndex < fileLegendListBox.Items.Count)
+                fileLegendListBox.SelectedIndex = selectedIndex;
         }
 
+        //A file whose claimed sectors do not all verify is drawn in the damage red with its
+        //count as a [!n] badge after the entry: the file may well fail to load, and the
+        //count says how many of its sectors are unreadable.
         private void fileLegendListBox_DrawItem(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0 || e.Index >= fileLegendListBox.Items.Count)
@@ -301,9 +328,23 @@ namespace VzEmulator.Debugger
                 e.Graphics.FillRectangle(brush, swatch);
             using (var pen = new Pen(Color.FromArgb(90, 90, 95)))
                 e.Graphics.DrawRectangle(pen, swatch);
+            var damaged = e.Index < fileLegendDamaged.Count ? fileLegendDamaged[e.Index] : 0;
+            using (var red = damaged > 0 ? new SolidBrush(DiskVisuals.DamagedColour) : null)
             using (var format = new StringFormat { LineAlignment = StringAlignment.Center })
-                e.Graphics.DrawString(fileLegendListBox.Items[e.Index].ToString(), e.Font, Brushes.Black,
-                    new RectangleF(swatch.Right + 4, e.Bounds.Top, e.Bounds.Width - swatch.Right - 6, e.Bounds.Height), format);
+            {
+                var text = fileLegendListBox.Items[e.Index].ToString();
+                var textBrush = red ?? Brushes.Black;
+                var textBounds = new RectangleF(swatch.Right + 4, e.Bounds.Top,
+                    e.Bounds.Width - swatch.Right - 6, e.Bounds.Height);
+                e.Graphics.DrawString(text, e.Font, textBrush, textBounds, format);
+                if (damaged > 0)
+                {
+                    var width = e.Graphics.MeasureString(text, e.Font).Width;
+                    e.Graphics.DrawString(string.Format(" [!{0}]", damaged), e.Font, textBrush,
+                        new RectangleF(swatch.Right + 8 + width, e.Bounds.Top,
+                            e.Bounds.Width - swatch.Right - width - 10, e.Bounds.Height), format);
+                }
+            }
         }
 
         //The speed of the drive that recorded this image, estimated from the gap the
