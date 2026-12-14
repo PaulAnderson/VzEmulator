@@ -37,6 +37,13 @@ namespace VzEmulator.Debugger
     //of gap, the 128 data bytes and the two-byte checksum that follows them. How many tracks,
     //how long a track and how many slots a track - the medium says, not a stock constant.
     //
+    //The layout is a stock one, and images do not always keep to it: a writer that leaves
+    //gaps a byte or two long, or a live write the drive placed where it guessed, can leave
+    //a sector's data a few bytes off the stock offset. The scan therefore reads each slot
+    //around the stock offsets - looking for the header, then for the gap marker that ends
+    //it, then trusting the first data block whose checksum verifies - rather than only at
+    //them, and remembers where each sector's data actually sits.
+    //
     //On top of the fill states it reads the CP/M-DOS file system when one is present: the
     //directory on track 0, the chain pointers in each file's sectors, and the allocation
     //bitmap in track 0 sector 15. That says which sector belongs to which file, and which
@@ -58,7 +65,13 @@ namespace VzEmulator.Debugger
 
         private const int HeaderAt = 7;        // FE E7 18 C3 within a slot
         private const int DataAt = 24;         // the 128 data bytes within a slot
-        private const int ChecksumAt = 152;    // the two checksum bytes within a slot
+
+        //How far from the stock slot offsets a sector's structure may sit. The windows are
+        //wide enough for the mis-lengthed gaps a live write or an older image leaves, and
+        //narrow enough that a neighbouring slot's structure cannot be mistaken for one's.
+        private const int HeaderWindow = 4;    // the header within this many bytes of +7
+        private const int GapBefore = 4;       // the gap2 marker up to this far before h+7
+        private const int GapAfter = 16;       // the data up to this far after h+7
 
         //Track 0 holds the file system rather than files: sectors 0-14 are the directory
         //and sector 15 the allocation bitmap.
@@ -75,6 +88,10 @@ namespace VzEmulator.Debugger
         private SectorFillState[] sectorStates;
         private bool[] trackHasRecords;
         private bool[] trackHasData;
+        //Where each slot's 128 data bytes actually start, absolute within the medium,
+        //filled in by ScanSlot. A slot whose data never verified reads at the stock
+        //offset: its bytes are untrustworthy either way.
+        private int[] sectorDataAt;
         private readonly List<DiskFile> files = new List<DiskFile>();
         private readonly Dictionary<int, string> fileOfSector = new Dictionary<int, string>();
         private bool[] allocatedSector;
@@ -135,6 +152,7 @@ namespace VzEmulator.Debugger
                 TrackCount = disk.Tracks;
             }
             sectorStates = new SectorFillState[TrackCount * SectorsPerTrack];
+            sectorDataAt = new int[TrackCount * SectorsPerTrack];
             allocatedSector = new bool[TrackCount * SectorsPerTrack];
             trackHasRecords = new bool[TrackCount];
             trackHasData = new bool[TrackCount];
@@ -347,10 +365,13 @@ namespace VzEmulator.Debugger
             return order[sector % order.Length];
         }
 
+        //The hundred and twenty-eight data bytes of a slot, at the offset ScanSlot settled
+        //on: wherever the slot's gap lengths left them, or the stock offset when nothing
+        //verified.
         private byte[] ReadSectorData(int track, int slot)
         {
             var data = new byte[128];
-            int at = track * TrackLength + slot * SectorSlotLength + DataAt;
+            int at = sectorDataAt[track * SectorsPerTrack + slot];
             for (int i = 0; i < data.Length; i++)
                 data[i] = ByteAt(at + i);
             return data;
@@ -387,42 +408,89 @@ namespace VzEmulator.Debugger
             var reading = new SlotReading { State = SectorFillState.Blank };
 
             //The header, when it is there at all, tells us whether the slot can be trusted
-            //before the hundred-odd data bytes are read.
-            bool headerFound = ByteAt(at + HeaderAt) == 0xFE
-                & ByteAt(at + HeaderAt + 1) == 0xE7
-                & ByteAt(at + HeaderAt + 2) == 0x18
-                & ByteAt(at + HeaderAt + 3) == 0xC3;
-
-            bool headerOk = false;
-            if (headerFound)
+            //before the hundred-odd data bytes are read. A writer that leaves its gaps a
+            //byte or two off stock can push the header off its stock spot in the slot, so
+            //look around the stock offset rather than only at it, and take the first
+            //candidate whose track byte and checksum verify.
+            bool sawHeader = false;
+            int headerAt = -1;
+            for (int h = HeaderAt - HeaderWindow; h <= HeaderAt + HeaderWindow; h++)
             {
-                int idamTrack = ByteAt(at + HeaderAt + 4);
-                int idamSector = ByteAt(at + HeaderAt + 5);
-                int idamChecksum = ByteAt(at + HeaderAt + 6);
-                headerOk = idamTrack == track && idamChecksum == ((track + idamSector) & 0xFF);
+                if (ByteAt(at + h) != 0xFE || ByteAt(at + h + 1) != 0xE7
+                    || ByteAt(at + h + 2) != 0x18 || ByteAt(at + h + 3) != 0xC3)
+                    continue;
+                sawHeader = true;
+                if (ByteAt(at + h + 4) == track
+                    && ByteAt(at + h + 6) == ((track + ByteAt(at + h + 5)) & 0xFF))
+                {
+                    headerAt = h;
+                    break;
+                }
             }
 
-            int sum = 0;
+            //The data starts ten bytes past the gap2 marker, whose own position shifts with
+            //the gap before it. Try the markers around the stock spot and take the first
+            //whose hundred and twenty-eight data bytes and checksum still verify together;
+            //a slot whose marker is unreadable falls back to the stock data offset.
+            int dataAt = -1;
+            if (headerAt >= 0)
+            {
+                for (int g = headerAt + 7 - GapBefore; g <= headerAt + 7 + GapAfter; g++)
+                {
+                    if (Gap2At(at + g) && DataVerifiesAt(at + g + 10))
+                    {
+                        dataAt = g + 10;
+                        break;
+                    }
+                }
+                if (dataAt < 0 && DataVerifiesAt(at + DataAt))
+                    dataAt = DataAt;
+            }
+
+            //Whether the winning data - or the stock data, for a slot that never verified -
+            //has anything in it, and where the read side of the scan should look for it.
+            int readAt = dataAt >= 0 ? dataAt : DataAt;
             for (int i = 0; i < 128; i++)
             {
-                int b = ByteAt(at + DataAt + i);
-                sum += b;
-                if (b != 0)
+                if (ByteAt(at + readAt + i) != 0)
+                {
                     reading.HasData = true;
+                    break;
+                }
             }
-            sum &= 0xFFFF;
-            int storedChecksum = ByteAt(at + ChecksumAt) | (ByteAt(at + ChecksumAt + 1) << 8);
-            bool dataOk = sum == storedChecksum;
+            sectorDataAt[track * SectorsPerTrack + slot] = at + readAt;
 
-            if (!headerFound)
-                reading.State = reading.HasData ? SectorFillState.Damaged : SectorFillState.Blank;
-            else if (!headerOk || !dataOk)
+            if (headerAt < 0)
+                reading.State = sawHeader || reading.HasData ? SectorFillState.Damaged : SectorFillState.Blank;
+            else if (dataAt < 0)
                 reading.State = SectorFillState.Damaged;
             else if (reading.HasData)
                 reading.State = SectorFillState.Written;
             else
                 reading.State = SectorFillState.Formatted;
             return reading;
+        }
+
+        //True when the ten gap bytes that end a sector header sit at an absolute offset:
+        //five sync bytes, the end of the gap, then the IDAM marker read backwards.
+        private bool Gap2At(int at)
+        {
+            return ByteAt(at) == 0x80 && ByteAt(at + 1) == 0x80 && ByteAt(at + 2) == 0x80
+                && ByteAt(at + 3) == 0x80 && ByteAt(at + 4) == 0x80 && ByteAt(at + 5) == 0x00
+                && ByteAt(at + 6) == 0xC3 && ByteAt(at + 7) == 0x18 && ByteAt(at + 8) == 0xE7
+                && ByteAt(at + 9) == 0xFE;
+        }
+
+        //True when the hundred and twenty-eight bytes at an absolute offset and the two
+        //checksum bytes right after them verify: the way a sector's data and its checksum
+        //belong together, wherever the gap lengths left them.
+        private bool DataVerifiesAt(int at)
+        {
+            int sum = 0;
+            for (int i = 0; i < 128; i++)
+                sum += ByteAt(at + i);
+            sum &= 0xFFFF;
+            return sum == (ByteAt(at + 128) | (ByteAt(at + 129) << 8));
         }
     }
 }
