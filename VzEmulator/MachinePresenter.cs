@@ -12,9 +12,7 @@ namespace VzEmulator
 {
     public class MachinePresenter
     {
-        private const string PlaceHolderRomFilename = "Roms/Placeholder.Rom";
-        private string romFilename = "Roms/VZ300.ROM";
-        private string dosRomFileName = "Roms/VZDOS.ROM";
+        private RomSlots roms;
         private bool dosRomPresent = true;
         private Timer watchTimer;
         private Timer debugTimer;
@@ -33,6 +31,7 @@ namespace VzEmulator
 
             fileIo = FileIO.GetDefaultImplementation();
             fileHandler = new FileHandler(fileIo, machine.Cpu.Memory, machine.VideoMemory);
+            roms = RomSlots.CreateDefaults(fileIo.ReadFile);
         }
 
         public void TestExecRun()
@@ -59,40 +58,13 @@ namespace VzEmulator
 
         internal void Start()
         {
-
-            string fileName;
-
-            if (File.Exists(romFilename))
-            {
-                fileName = romFilename;
-            }
-            else
-            {
-                fileName = PlaceHolderRomFilename;
-            }
             if (graphicsPainter == null)
             {
                 graphicsPainter = new FormsGraphicsPainter(_view.RenderControl, _machine.VideoMemory.Content, _machine.OutputLatch, 0, 33, _machine.AuExtendedGraphicsLatch);
                 graphicsPainter.RefreshedEvent += GraphicsPainter_RefreshedEvent;
             }
 
-            byte[] program = new byte[0x6000];
-            var mainRom = fileIo.ReadFile(fileName);
-            mainRom.CopyTo(program, 0);
-            if (mainRom.Length<=0x4000 && File.Exists(dosRomFileName))
-            {
-                var dosRom = fileIo.ReadFile(dosRomFileName);
-                dosRom.CopyTo(program, 0x4000);
-            }
-            if (!dosRomPresent)
-            {
-                //clear bytes from 0x4000 to 0x5fff
-                for (int i = 0x4001; i < 0x6000; i++)
-                {
-                    program[i] = 0x00;
-                }
-            }
-            _machine.Setup(program);
+            ApplyRomImage();
 
             if (watchTimer == null)
             {
@@ -203,14 +175,14 @@ namespace VzEmulator
 
             //Read image
             var image = fileIo.ReadFile(fileName);
-            var rom = fileIo.ReadFile(romFilename);
+            var romImage = roms.BuildImage(dosRomPresent);
             _machine.Cpu.Memory.SetContents(0, image); //todo don't read in the first 256 bytes, these are used for storing register since they are ROM in the VZ anyway
 
             //Set register values
             _machine.LoadRegistersFromMemory(z80);
 
             //re-load rom
-            z80.Memory.SetContents(0, rom, 0, 256);
+            z80.Memory.SetContents(0, romImage, 0, 256);
 
             //Refresh video memory
             _machine.VideoMemory.UpdateVideoMemoryFromMainMemory();
@@ -229,9 +201,8 @@ namespace VzEmulator
                 //Write memory to file
                 fileIo.WriteFile(fileName, _machine.Cpu.Memory.GetContents(0, 0xFFFF));
 
-                //re-read rom file to replace locations written with register values
-                var rom = fileIo.ReadFile(romFilename);
-                _machine.Cpu.Memory.SetContents(0, rom);
+                //re-copy the ROM image over the locations the register values were written to
+                _machine.Cpu.Memory.SetContents(0, roms.BuildImage(dosRomPresent));
             });
         }
 
@@ -520,6 +491,30 @@ namespace VzEmulator
         internal void SetDosRomPresent(bool isPresent)
         {
             dosRomPresent = isPresent;
+        }
+
+        public bool DosRomPresent
+        {
+            get { return dosRomPresent; }
+            set { SetDosRomPresent(value); }
+        }
+
+        //The ROM sockets the ROMs window edits; its picture of what is plugged in comes
+        //straight from here, so there is no second copy of the state to keep in step.
+        public RomSlots Roms { get { return roms; } }
+
+        //Build the ROM image from the sockets and give it to the machine, with the extra
+        //socket write-protected while a ROM is in it. Setup on a running machine asks for
+        //a reset, so applying new sockets restarts the machine just like pressing Reset.
+        private void ApplyRomImage()
+        {
+            _machine.SetExtraRomWriteProtected(roms.ExtraLoaded);
+            _machine.Setup(roms.BuildImage(dosRomPresent));
+        }
+
+        internal void ApplyRomSlots()
+        {
+            ApplyRomImage();
         }
 
         internal void SetClockSync(bool clockSynced)

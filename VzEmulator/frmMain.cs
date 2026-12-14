@@ -562,6 +562,15 @@ namespace VzEmulator
             //todo general function to enable/disable peripherals
         }
 
+        private void romsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var frm = new frmRomSlots();
+            frm.Presenter = Presenter;
+            frm.DosRomMenuItem = dosRomToolStripMenuItem;
+            frm.StatusCallback = Toast;
+            frm.Show();
+        }
+
         private void pOKE307770ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.SetMemory(30777, new Byte[] { 0 });

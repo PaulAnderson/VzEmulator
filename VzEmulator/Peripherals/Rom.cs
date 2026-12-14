@@ -10,7 +10,15 @@ namespace VzEmulator.Peripherals
     class Rom : IPeripheral
     {
         public Tuple<ushort, ushort> PortRange => null;
-        public Tuple<ushort, ushort> MemoryRange { get; } = new Tuple<ushort, ushort>(0, VzConstants.TopOfRom);
+        private ushort topOfWriteProtected = VzConstants.TopOfRom;
+        //The write-protected range reaches up to 0x67FF only while a ROM is plugged into the
+        //extra socket at 0x6000; with the socket empty that area is ordinary RAM.
+        public Tuple<ushort, ushort> MemoryRange => new Tuple<ushort, ushort>(0, topOfWriteProtected);
+
+        public void SetExtraRomWriteProtected(bool protect)
+        {
+            topOfWriteProtected = protect ? VzConstants.RomExtraEnd : VzConstants.TopOfRom;
+        }
 
         public bool DebugEnabled { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
         byte csave = 0xf4;

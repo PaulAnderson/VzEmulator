@@ -136,6 +136,10 @@
     <Compile Include="MachineRunner.cs" />
     <Compile Include="MachinePresenter.cs" />
     <Compile Include="MachineStats.cs" />
+    <Compile Include="frmRomSlots.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="RomSlots.cs" />
     <Compile Include="Peripherals\AddressChangedEventArgs.cs" />
     <Compile Include="Peripherals\AudioIn.cs" />
     <Compile Include="Peripherals\DriveStatusChange.cs" />

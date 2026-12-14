@@ -51,12 +51,17 @@ namespace VzEmulator.Peripherals
         }
         public byte? HandleMemoryRead(ushort address)
         {
-          
             foreach (var device in AttachedDevices)
             {
                 if (device.MemoryRange != null && address >= device.MemoryRange.Item1 && address <= device.MemoryRange.Item2)
                 {
-                    return device.HandleMemoryRead(address);
+                    byte? value = device.HandleMemoryRead(address);
+                    //A null answer means the device has no opinion about this read - the ROM
+                    //placeholder always answers null - so keep looking rather than stopping.
+                    //The drive's INIT hook at 0x4B08 sits inside the ROM's claimed range and
+                    //must not be shadowed by it, or the flag it sets never happens.
+                    if (value.HasValue)
+                        return value;
                 }
             }
             return null;

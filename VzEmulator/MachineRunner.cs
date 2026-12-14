@@ -10,9 +10,7 @@ namespace VzEmulator
 {
     public class MachineRunner
     {
-        private const string PlaceHolderRomFilename = "Roms/Placeholder.Rom";
-        private string romFilename = "Roms/VZ300.ROM";
-        private string dosRomFileName = "Roms/VZDOS.ROM";
+        private RomSlots roms;
         private bool dosRomPresent = true;
         private Timer watchTimer;
         private Timer debugTimer;
@@ -29,6 +27,7 @@ namespace VzEmulator
 
             fileIo = FileIO.GetDefaultImplementation();
             fileHandler = new FileHandler(fileIo, machine.Cpu.Memory, machine.VideoMemory);
+            roms = RomSlots.CreateDefaults(fileIo.ReadFile);
         }
 
         public void EnableTrace(bool value)
@@ -38,47 +37,19 @@ namespace VzEmulator
 
         internal void Start(string userFileName, bool headless = false, string romFile = null)
         {
-
-            string fileName;
-
             if (romFile != null)
-            {
-                fileName = romFile;
-            }
-            else if (File.Exists(romFilename))
-            {
-                fileName = romFilename;
-            }
-            else
-            {
-                fileName = PlaceHolderRomFilename;
-            }
+                roms.SetMain(romFile);
             if (graphicsPainter == null)
             {
                 graphicsPainter = new ImageGraphicsPainter(_machine.VideoMemory.Content, _machine.OutputLatch, 0, _machine.AuExtendedGraphicsLatch);
             }
 
-            byte[] program = new byte[0x6000];
-            var mainRom = fileIo.ReadFile(fileName);
-            mainRom.CopyTo(program, 0);
-            if (mainRom.Length<=0x4000 && File.Exists(dosRomFileName))
-            {
-                var dosRom = fileIo.ReadFile(dosRomFileName);
-                dosRom.CopyTo(program, 0x4000);
-            }
-            if (!dosRomPresent)
-            {
-                //clear bytes from 0x4000 to 0x5fff
-                for (int i = 0x4001; i < 0x6000; i++)
-                {
-                    program[i] = 0x00;
-                }
-            }
             _machine.ClockSynced = false;
             //Headless runs stop the CPU at Setup so the caller can mount disks, load programs
             //and install its own stop callback before anything executes (deterministic runs).
             _machine.AutoStartCpu = !headless;
-            _machine.Setup(program);
+            _machine.SetExtraRomWriteProtected(roms.ExtraLoaded);
+            _machine.Setup(roms.BuildImage(dosRomPresent));
 
             if (!headless)
             {
@@ -136,14 +107,14 @@ namespace VzEmulator
 
             //Read image
             var image = fileIo.ReadFile(fileName);
-            var rom = fileIo.ReadFile(romFilename);
+            var romImage = roms.BuildImage(dosRomPresent);
             _machine.Cpu.Memory.SetContents(0, image); //todo don't read in the first 256 bytes, these are used for storing register since they are ROM in the VZ anyway
 
             //Set register values
             _machine.LoadRegistersFromMemory(z80);
 
             //re-load rom
-            z80.Memory.SetContents(0, rom, 0, 256);
+            z80.Memory.SetContents(0, romImage, 0, 256);
 
             //Refresh video memory
             _machine.VideoMemory.UpdateVideoMemoryFromMainMemory();
@@ -162,9 +133,8 @@ namespace VzEmulator
                 //Write memory to file
                 fileIo.WriteFile(fileName, _machine.Cpu.Memory.GetContents(0, 0xFFFF));
 
-                //re-read rom file to replace locations written with register values
-                var rom = fileIo.ReadFile(romFilename);
-                _machine.Cpu.Memory.SetContents(0, rom);
+                //re-copy the ROM image over the locations the register values were written to
+                _machine.Cpu.Memory.SetContents(0, roms.BuildImage(dosRomPresent));
             });
         }
 
