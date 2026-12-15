@@ -100,6 +100,41 @@ namespace VzEmulator.Peripherals
         private bool hasChanges;
         private string fileName;
         private byte[] contents;
+
+        //Per-sector persistence: when a disk mounted from a file has autosave armed, a
+        //write burst that completes a sector is written straight back to that file, so
+        //nothing depends on anyone remembering to save. One lock guards the contents and
+        //the stream together - write bursts arrive on the CPU thread, saves and editor
+        //writes on the UI thread.
+        private readonly object fileLock = new object();
+        private FileStream autosaveStream;
+
+        //The image as it stood before the most recent write burst touched it. A burst's
+        //bytes are already in contents by the time the drive reports the burst finished,
+        //so this is where the journal's "old" side of a sector comes from: each sector a
+        //burst completes is copied back into the baseline once it has been dealt with,
+        //leaving the baseline holding the state the next burst will change. Refreshed
+        //wholesale at every point the image is replaced or persisted.
+        private byte[] baseline;
+
+        //Whether the in-memory image differs from the file it was loaded from - or from
+        //nothing at all, for an image that never came from one.
+        public bool HasChanges
+        {
+            get { return hasChanges; }
+        }
+        //Whether per-sector persistence is armed for this disk.
+        public bool AutosaveEnabled
+        {
+            get { return autosaveStream != null; }
+        }
+        //Force the disk to count as changed - an in-memory-only mount starts out dirty,
+        //because none of its contents have ever been saved anywhere.
+        public void MarkDirty()
+        {
+            hasChanges = true;
+        }
+
         public byte this[int address] {
             get
             {
@@ -143,7 +178,19 @@ namespace VzEmulator.Peripherals
         }
         private int GetSectorChecksumLocation(Sector sector)
         {
-            return sector.startIndex + GAP1IDAM.Length + 3 + GAP2.Length + sector.dataLength + 1;
+            //The checksum pair sits immediately after the sector's data bytes - the
+            //placement WriteSectors writes with and FindSoftSectors verifies against, on
+            //images both synthesised and real. Derived from the sector's own data start
+            //rather than a fixed header size, so a sector found under a longer GAP1 lands
+            //its checksum in the same place.
+            return sector.dataStartIndex + sector.dataLength;
+        }
+        //The last byte of a sector's record: the high byte of its data checksum.
+        //Sector.length stops short of it, so anything that writes or overlap-tests a
+        //whole record - autosave, say - has to reach this far.
+        private int SectorRecordEnd(Sector sector)
+        {
+            return GetSectorChecksumLocation(sector) + 2;
         }
         public int Length { get
             {
@@ -167,6 +214,7 @@ namespace VzEmulator.Peripherals
             ApplyDetectedGeometry(sectors);
             contents = new Byte[Size];
             WriteSectors(sectors);
+            baseline = (byte[])contents.Clone();
         }
 
         //The geometry an image or a list of sectors tells: how many tracks it reaches,
@@ -300,44 +348,196 @@ namespace VzEmulator.Peripherals
             SectorsPerTrack = sectorsPerTrack;
             Size = tracks * trackLength;
             contents = new Byte[Size];
+            baseline = (byte[])contents.Clone();
             sectorOrder = null;
         }
 
         public void LoadDiskImage(byte[] fileContents, string imageFileName = null)
         {
-            //An image with no name of its own - a synthesised folder disk, or bytes handed
-            //over without a file behind them - reports none, and any previous name is
-            //dropped with it.
-            fileName = imageFileName;
-            if (fileContents.Length>Size)
+            lock (fileLock)
             {
-                //An image larger than the stock geometry - more sectors per track, more
-                //tracks, or both - is taken as it stands.
-                contents = fileContents;
+                //A fresh mount is clean, and any autosave the previous mount had armed
+                //must not go on writing this image over the old file.
+                CloseAutosaveStream();
+                hasChanges = false;
 
-            }
-            else
-            {
-                contents = new Byte[Size];
-                fileContents.CopyTo(contents, 0);
-            }
-            Size = contents.Length;
+                //An image with no name of its own - a synthesised folder disk, or bytes handed
+                //over without a file behind them - reports none, and any previous name is
+                //dropped with it.
+                fileName = imageFileName;
+                if (fileContents.Length>Size)
+                {
+                    //An image larger than the stock geometry - more sectors per track, more
+                    //tracks, or both - is taken as it stands.
+                    contents = fileContents;
 
-            //Check format, and let the image tell us its own geometry: how many tracks
-            //it reaches, how many sectors its fullest track holds, and how long a
-            //track is. A blank image has nothing to detect from and keeps the stock.
-            var sectors = FindSoftSectors().ToList();
-            ApplyDetectedGeometry(sectors);
+                }
+                else
+                {
+                    contents = new Byte[Size];
+                    fileContents.CopyTo(contents, 0);
+                }
+                Size = contents.Length;
+
+                //Check format, and let the image tell us its own geometry: how many tracks
+                //it reaches, how many sectors its fullest track holds, and how long a
+                //track is. A blank image has nothing to detect from and keeps the stock.
+                var sectors = FindSoftSectors().ToList();
+                ApplyDetectedGeometry(sectors);
+
+                //The mounted image is the baseline the journal's "old" side reads from.
+                baseline = (byte[])contents.Clone();
+            }
         }
+
+        //Arm per-sector persistence: from now on, every write burst that completes a
+        //sector is written back to this file as it happens. The caller owns the file's
+        //existence - this opens it for writing and, if it is shorter than the image,
+        //extends it, but never replaces its contents wholesale.
+        public void EnableAutosave(string fileName)
+        {
+            lock (fileLock)
+            {
+                CloseAutosaveStream();
+                this.fileName = fileName;
+                autosaveStream = OpenForWrite(fileName);
+            }
+        }
+        public void DisableAutosave()
+        {
+            lock (fileLock)
+            {
+                CloseAutosaveStream();
+            }
+        }
+        private FileStream OpenForWrite(string path)
+        {
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+            if (stream.Length < contents.Length)
+                stream.SetLength(contents.Length);
+            return stream;
+        }
+        private void CloseAutosaveStream()
+        {
+            if (autosaveStream != null)
+            {
+                autosaveStream.Dispose();
+                autosaveStream = null;
+            }
+        }
+
+        //Called by the drive when a write burst has just finished: every sector the
+        //burst touched gets its checksum refreshed in memory - the drive writes through
+        //the plain indexer, so nothing else would - and, when autosave is armed, the
+        //changed sectors are written back to the image's file, and journalled when the
+        //sector log is on. scanStart/scanEnd bound the region to search for sector
+        //headers; rangeStart/rangeEnd bound the bytes the burst actually wrote.
+        public void OnSectorWriteComplete(int scanStart, int scanEnd, int rangeStart, int rangeEnd, int driveNumber)
+        {
+            if (scanStart < 0) scanStart = 0;
+            if (scanEnd > contents.Length - 1) scanEnd = contents.Length - 1;
+            if (scanEnd < scanStart) return;
+
+            lock (fileLock)
+            {
+                var sectors = FindSoftSectors(true, scanStart, scanEnd, quiet: true);
+                foreach (var sector in sectors)
+                {
+                    //Only the sectors the burst's bytes actually land in. The record's
+                    //end is its checksum's high byte, one past sector.length.
+                    var recordEnd = Math.Min(SectorRecordEnd(sector), contents.Length);
+                    if (recordEnd <= rangeStart || sector.startIndex >= rangeEnd)
+                        continue;
+
+                    //The burst's bytes are already in contents, so the pre-write image
+                    //comes from the baseline, not from what the burst just wrote.
+                    var oldData = new byte[sector.dataLength];
+                    if (baseline != null)
+                        Array.Copy(baseline, sector.dataStartIndex, oldData, 0, sector.dataLength);
+                    else
+                        Array.Copy(contents, sector.dataStartIndex, oldData, 0, sector.dataLength);
+
+                    //Refresh the sector's data checksum in place, so what is written
+                    //back - and what stays in memory - is self-consistent.
+                    UpdateSectorDataChecksum(sector);
+                    hasChanges = true;
+
+                    var newData = new byte[sector.dataLength];
+                    Array.Copy(contents, sector.dataStartIndex, newData, 0, sector.dataLength);
+
+                    if (SectorChangeLog.Enabled)
+                        SectorChangeLog.Write(driveNumber, sector, oldData, newData, fileName);
+
+                    if (autosaveStream != null)
+                    {
+                        //The whole record - header, gap and both checksum bytes - goes
+                        //back, at the offset the sector occupies in the file: the file
+                        //and the contents array are the same image, byte for byte.
+                        autosaveStream.Seek(sector.startIndex, SeekOrigin.Begin);
+                        autosaveStream.Write(contents, sector.startIndex, recordEnd - sector.startIndex);
+                        autosaveStream.Flush();
+                    }
+
+                    //This sector is now the state the next burst starts from.
+                    if (baseline != null)
+                        Array.Copy(contents, sector.startIndex, baseline, sector.startIndex, recordEnd - sector.startIndex);
+                }
+            }
+        }
+
         public void SaveDiskImage(string fileName )
         {
-            File.WriteAllBytes(fileName, contents);
-            this.fileName = fileName;
+            lock (fileLock)
+            {
+                //An explicit save keeps autosave armed, now against the file just saved.
+                var autosaveWasOn = autosaveStream != null;
+                CloseAutosaveStream();
+
+                //The whole image is written to a temp file and swapped in atomically, so
+                //a failure part-way through cannot leave the image file half-written.
+                var tempPath = fileName + ".tmp";
+                using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+                {
+                    stream.Write(contents, 0, contents.Length);
+                }
+                if (File.Exists(fileName))
+                    File.Replace(tempPath, fileName, null);
+                else
+                    File.Move(tempPath, fileName);
+
+                this.fileName = fileName;
+                hasChanges = false;
+                //Everything in contents is now in the file: the baseline for the
+                //journal's "old" side is the image as just saved.
+                baseline = (byte[])contents.Clone();
+
+                if (autosaveWasOn)
+                    autosaveStream = OpenForWrite(fileName);
+            }
         }
         public void ReformatAndSaveDiskImage(string fileName)
         {
-            var newDisk = new Disk(FindSoftSectors());
-            newDisk.SaveDiskImage(fileName);
+            //Rebuild the image from the sectors that have valid headers, save it - and
+            //bring this disk's own contents along, so that per-sector persistence and
+            //any later save do not quietly undo the reformat.
+            var rebuilt = new Disk(FindSoftSectors());
+            rebuilt.SaveDiskImage(fileName);
+
+            lock (fileLock)
+            {
+                var autosaveWasOn = autosaveStream != null;
+                CloseAutosaveStream();
+
+                var newContents = new byte[contents.Length];
+                var rebuiltContents = rebuilt.GetContents(0, rebuilt.Length);
+                Array.Copy(rebuiltContents, 0, newContents, 0, Math.Min(rebuiltContents.Length, newContents.Length));
+                SetContents(0, newContents);
+                hasChanges = false;
+                this.fileName = fileName;
+
+                if (autosaveWasOn)
+                    autosaveStream = OpenForWrite(fileName);
+            }
         }
 
         public struct Sector
@@ -350,7 +550,7 @@ namespace VzEmulator.Peripherals
             public int length;
             internal byte[] data;
         }
-        public IEnumerable<Sector> FindSoftSectors(bool ignoreCheckSumErrors=false,int start=0,int? end = null)
+        public IEnumerable<Sector> FindSoftSectors(bool ignoreCheckSumErrors=false,int start=0,int? end = null, bool quiet = false)
         {
             //search contents array for sector IDAMs
             //IDAM: 0xFE,0xE7,0x18,0xC3,Track No, Sector No, checksum
@@ -444,19 +644,19 @@ namespace VzEmulator.Peripherals
 
                                     i += sector.length;
                                 }
-                                else
+                                else if (!quiet)
                                 {
                                     Console.WriteLine($"Data Checksum fail. Track:{trackNo} Sector:{sectorNo} Expected Checksum: {expectedDataChecksum:X4}, Actual Checksum: {actualDataChecksum:X4}");
                                 }
                             }
                             if (gap2Found) break;
                         }
-                        if (!gap2Found)
+                        if (!gap2Found && !quiet)
                         {
                             Console.WriteLine($"GAP2 fail. Track:{trackNo} Sector:{sectorNo}");
 
                         }
-                    } else
+                    } else if (!quiet)
                     {
                         Console.WriteLine($"IDAM Checksum fail. Track:{trackNo} Sector:{sectorNo} Checksum:{checksum} Calculated:{calculatedChecksum}");
                     }
@@ -485,6 +685,10 @@ namespace VzEmulator.Peripherals
             {
                 this.contents[startAddress + i] = contents[startIndex + i];
             }
+            hasChanges = true;
+            //A wholesale copy of the image - the reformat resync, a bulk paste - leaves
+            //the journal's baseline matching whatever was just put in.
+            baseline = (byte[])contents.Clone();
         }
     }
 }

@@ -44,6 +44,20 @@ namespace VzEmulator.Peripherals
 
         //The live state of the drive for watchers to display.
         public string CurrentImageFileName => diskContent[activeDrive].ImageFileName;
+
+        //Whether either mounted medium differs from the file it came from.
+        public bool HasUnsavedChanges()
+        {
+            return HasUnsavedChanges(0) || HasUnsavedChanges(1);
+        }
+        public bool HasUnsavedChanges(int driveIndex)
+        {
+            return diskContent[driveIndex].HasChanges;
+        }
+        public string ImageFileName(int driveIndex)
+        {
+            return diskContent[driveIndex].ImageFileName;
+        }
         public int CurrentHeadTrack => diskCurrentTrack;
         public int HeadBytePosition => diskLocationOntrack / 8;
         public byte ActiveDriveNumber => activeDrive;
@@ -234,8 +248,19 @@ namespace VzEmulator.Peripherals
                     }
                     else
                     {
-                        int writeOffset = 2; //How many bytes skipped in the time to switch from reading to writing
-                        diskLocationOntrack = ((int)(Math.Ceiling(diskLocationOntrack / 8.0) + writeOffset) * 8);
+                        //A file save's read-modify-write rewrites a sector's data area, which
+                        //opens at that sector's gap-2 tail. The read-to-write turnaround leaves
+                        //the head a variable distance from it, so locate the tail by walking back
+                        //to the sector's own header and forward to the tail; only fall back to
+                        //the turnaround guess when no header (or no tail after one) can be found.
+                        int anchor = FindGap2TailStart();
+                        if (anchor >= 0)
+                            diskLocationOntrack = anchor * 8;
+                        else
+                        {
+                            int writeOffset = 2; //How many bytes skipped in the time to switch from reading to writing
+                            diskLocationOntrack = ((int)(Math.Ceiling(diskLocationOntrack / 8.0) + writeOffset) * 8);
+                        }
                     }
 
                     //Reset write counter
@@ -363,6 +388,62 @@ namespace VzEmulator.Peripherals
 
         }
 
+        //Locates the gap-2 tail that opens the target sector of a header-less write burst, so
+        //the burst can be pinned to it instead of trusting the read-to-write turnaround guess.
+        //A save's read-modify-write rewrites a sector's data area; that area opens with the ten
+        //bytes 80 80 80 80 80 00 C3 18 E7 FE closing the gap between the record's header and
+        //its data. The head sits a variable number of bytes from that tail when the burst starts,
+        //so walk back from it to the sector's header - the nearest header on this track whose
+        //track byte and checksum agree - then forward from the header to the tail. Returns the
+        //tail's byte offset on the current track, or -1 when no header (or no tail after one)
+        //can be found, leaving the caller to fall back to the turnaround guess.
+        private int FindGap2TailStart()
+        {
+            int trackLength = diskContent[activeDrive].TrackLength;
+            int head = diskLocationOntrack / 8;
+            if (head < 0 || head >= trackLength) return -1;
+            //diskContent is indexed by whole-image offset; head and the scan below are
+            //within the current track, so every read needs the track's base added.
+            int trackBase = diskCurrentTrack * trackLength;
+
+            //The header sits at most a slot or two behind the head; a generous window also
+            //covers a burst whose head drifted further during the turnaround.
+            int minOffset = Math.Max(0, head - 160);
+            for (int i = head; i >= minOffset; i--)
+            {
+                if (diskContent[activeDrive][trackBase + i] != 0xFE || diskContent[activeDrive][trackBase + i + 1] != 0xE7 ||
+                    diskContent[activeDrive][trackBase + i + 2] != 0x18 || diskContent[activeDrive][trackBase + i + 3] != 0xC3)
+                    continue;
+                byte trackNo = diskContent[activeDrive][trackBase + i + 4];
+                byte sector = diskContent[activeDrive][trackBase + i + 5];
+                byte checksum = diskContent[activeDrive][trackBase + i + 6];
+                if (trackNo != (byte)diskCurrentTrack || ((trackNo + sector) & 0xFF) != checksum)
+                    continue;
+                //Nearest valid header for this track wins; look for its gap-2 tail next.
+                return FindGap2TailFrom(i + 7);
+            }
+            return -1;
+        }
+
+        //First gap-2 tail (80 80 80 80 80 00 C3 18 E7 FE) at or after 'from', within a record's
+        //gap; returns its byte offset on the current track, or -1.
+        private int FindGap2TailFrom(int from)
+        {
+            int trackLength = diskContent[activeDrive].TrackLength;
+            int trackBase = diskCurrentTrack * trackLength;
+            int limit = Math.Min(from + 32, trackLength - 10);
+            for (int i = from; i <= limit; i++)
+            {
+                if (diskContent[activeDrive][trackBase + i] == 0x80 && diskContent[activeDrive][trackBase + i + 1] == 0x80 &&
+                    diskContent[activeDrive][trackBase + i + 2] == 0x80 && diskContent[activeDrive][trackBase + i + 3] == 0x80 &&
+                    diskContent[activeDrive][trackBase + i + 4] == 0x80 && diskContent[activeDrive][trackBase + i + 5] == 0x00 &&
+                    diskContent[activeDrive][trackBase + i + 6] == 0xC3 && diskContent[activeDrive][trackBase + i + 7] == 0x18 &&
+                    diskContent[activeDrive][trackBase + i + 8] == 0xE7 && diskContent[activeDrive][trackBase + i + 9] == 0xFE)
+                    return i;
+            }
+            return -1;
+        }
+
         //A write burst that has just ended, reported to anyone watching the drive. The burst
         //carries the sector's own header, so the track and sector are read back out of what
         //was written; where it does not - a partial burst, say - the slot the burst started
@@ -397,6 +478,27 @@ namespace VzEmulator.Peripherals
 
             //log write event
             OnWrite(sectorTrack, sectorNo, writeLog.ToArray(), endPosition - writeLog.Count);
+
+            //Persist the burst's sectors. The drive writes through the plain indexer, so
+            //the sector checksums in memory are stale and the file behind the medium is
+            //un-written until something else happens - this is where a completed sector
+            //gets its checksum refreshed and, when autosave is armed, written back. The
+            //scan spans the burst's own track plus one on either side, to cover bursts
+            //that wrap the track boundary; the disk overlap-filters the actual range.
+            var medium = diskContent[activeDrive];
+            //The burst's range is in track-local positions - diskLocationOntrack counts
+            //from the start of the track, not the image - but the disk's contents, its
+            //sector scanner and the autosave file are all indexed by whole-image offset,
+            //so the track's base has to be added before the range means anything outside
+            //track 0, where the two coincide. A burst that wrapped the end of the track
+            //wrote its head and tail split across the track boundary, which one contiguous
+            //range cannot express; clamping the start to the track base leaves such a
+            //burst persisting nothing rather than the wrong thing.
+            var trackBase = track * medium.TrackLength;
+            var rangeStart = trackBase + Math.Max(0, endPosition - writeLog.Count);
+            var scanStart = Math.Max(0, (track - 1) * medium.TrackLength);
+            var scanEnd = Math.Min(medium.Length - 1, (track + 2) * medium.TrackLength - 1);
+            medium.OnSectorWriteComplete(scanStart, scanEnd, rangeStart, trackBase + endPosition, activeDrive);
         }
 
         //The stepper nibble the ROM writes to port 0x10 walks a Gray-code cycle. The ROM's own
@@ -478,37 +580,44 @@ namespace VzEmulator.Peripherals
             });
         }
 
+        //The guest's drive latch decides what the unnumbered operations act on; the
+        //numbered ones are aimed directly at a drive, whatever the latch says.
         public void LoadDiskImage(string fileName)
         {
-            diskContent[activeDrive].LoadDiskImage(fileName);
-            lastReadSlot = -1;
-            OnDriveStatusChangeEvent(new DriveStatusChange
-            {
-                ChangeType = DriveStatusChangeType.MediaChanged,
-                DriveNumber = activeDrive,
-                ImageFileName = diskContent[activeDrive].ImageFileName
-            });
+            LoadDiskImage(fileName, activeDrive);
+        }
+        public void LoadDiskImage(string fileName, int driveIndex)
+        {
+            diskContent[driveIndex].LoadDiskImage(fileName);
+            ReportMediaChanged(driveIndex);
         }
         public void LoadDiskImage(byte[] contents)
         {
-            diskContent[activeDrive].LoadDiskImage(contents);
-            lastReadSlot = -1;
-            OnDriveStatusChangeEvent(new DriveStatusChange
-            {
-                ChangeType = DriveStatusChangeType.MediaChanged,
-                DriveNumber = activeDrive,
-                ImageFileName = diskContent[activeDrive].ImageFileName
-            });
+            LoadDiskImage(contents, activeDrive);
+        }
+        public void LoadDiskImage(byte[] contents, int driveIndex)
+        {
+            diskContent[driveIndex].LoadDiskImage(contents);
+            ReportMediaChanged(driveIndex);
         }
         public void LoadDiskImage(byte[] contents, string fileName)
         {
-            diskContent[activeDrive].LoadDiskImage(contents, fileName);
+            LoadDiskImage(contents, fileName, activeDrive);
+        }
+        public void LoadDiskImage(byte[] contents, string fileName, int driveIndex)
+        {
+            diskContent[driveIndex].LoadDiskImage(contents, fileName);
+            ReportMediaChanged(driveIndex);
+        }
+
+        private void ReportMediaChanged(int driveIndex)
+        {
             lastReadSlot = -1;
             OnDriveStatusChangeEvent(new DriveStatusChange
             {
                 ChangeType = DriveStatusChangeType.MediaChanged,
-                DriveNumber = activeDrive,
-                ImageFileName = diskContent[activeDrive].ImageFileName
+                DriveNumber = driveIndex,
+                ImageFileName = diskContent[driveIndex].ImageFileName
             });
         }
 
@@ -524,7 +633,23 @@ namespace VzEmulator.Peripherals
         }
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {
-            diskContent[activeDrive].ReformatAndSaveDiskImage(fileName);
+            SaveDiskImage(fileName, activeDrive, reFormat);
+        }
+        public void SaveDiskImage(string fileName, int driveIndex, bool reFormat = false)
+        {
+            if (reFormat)
+                diskContent[driveIndex].ReformatAndSaveDiskImage(fileName);
+            else
+                diskContent[driveIndex].SaveDiskImage(fileName);
+        }
+
+        public void EnableAutosave(string fileName, int driveIndex)
+        {
+            diskContent[driveIndex].EnableAutosave(fileName);
+        }
+        public void DisableAutosave(int driveIndex)
+        {
+            diskContent[driveIndex].DisableAutosave();
         }
 
         protected void OnTrackUpdated()

@@ -17,7 +17,28 @@ namespace VzEmulator
         void LoadDiskImage(byte[] contents, string fileName);
         void LoadFluxImage(ScpImage image);
         void SaveDiskImage(string fileName, bool reFormat = false);
+        //The same operations aimed at a chosen drive rather than the drive the guest
+        //software last selected. The guest's own drive latch is not something the host
+        //should have to guess at: every operation the interface offers has a drive-
+        //numbered form, and the unnumbered ones act on the guest's current selection.
+        void LoadDiskImage(string fileName, int driveIndex);
+        void LoadDiskImage(byte[] contents, int driveIndex);
+        void LoadDiskImage(byte[] contents, string fileName, int driveIndex);
+        void SaveDiskImage(string fileName, int driveIndex, bool reFormat = false);
+        //Per-sector persistence: with autosave armed, every completed sector write is
+        //written back to the named file as it happens. A flux drive has no sector file
+        //to write back to, so the same call is a documented no-op there.
+        void EnableAutosave(string fileName, int driveIndex);
+        void DisableAutosave(int driveIndex);
         void AttachDriveWatcher(IDriveWatcher watcher);
+
+        //Whether a loaded medium differs from the file it was mounted from - the exit
+        //prompt and the disk badge's question. Flux-level media, which persist only via
+        //an explicit save, always report true once mounted.
+        bool HasUnsavedChanges();
+        bool HasUnsavedChanges(int driveIndex);
+        //The file a drive's medium was mounted from, or null for a medium with no file.
+        string ImageFileName(int driveIndex);
 
         //The live state of the drive, so a watcher can show what the machine is doing now
         //rather than only what it has just done. These are read from the emulator's threads

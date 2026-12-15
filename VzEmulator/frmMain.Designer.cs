@@ -32,9 +32,14 @@
             this.menuStrip1 = new System.Windows.Forms.MenuStrip();
             this.fileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.openDiskImageInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.saveDiskImageInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.mountFolderAsDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.reformatDiskSectorsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.extractVzProgramsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -44,6 +49,10 @@
             this.openMemoryImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMemoryImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.testPreviewFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.diskSettingsSeparatorToolStripMenuItem = new System.Windows.Forms.ToolStripSeparator();
+            this.autosaveDiskWritesToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.logSectorChangesToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.chooseSectorLogFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.exitToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.copyTextToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -146,9 +155,12 @@
             // 
             this.fileToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.openDiskImageToolStripMenuItem,
+            this.openDiskImageInDrive2ToolStripMenuItem,
             this.saveDiskImageToolStripMenuItem,
+            this.saveDiskImageInDrive2ToolStripMenuItem,
             this.mountFolderAsDiskToolStripMenuItem,
             this.reformatDiskSectorsToolStripMenuItem,
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem,
             this.convertDiskImageToolStripMenuItem,
             this.convertDiskImagePartialToolStripMenuItem,
             this.extractVzProgramsToolStripMenuItem,
@@ -158,6 +170,10 @@
             this.openMemoryImageToolStripMenuItem,
             this.saveMemoryImageToolStripMenuItem,
             this.testPreviewFileToolStripMenuItem,
+            this.diskSettingsSeparatorToolStripMenuItem,
+            this.autosaveDiskWritesToolStripMenuItem,
+            this.logSectorChangesToolStripMenuItem,
+            this.chooseSectorLogFileToolStripMenuItem,
             this.exitToolStripMenuItem});
             this.fileToolStripMenuItem.Name = "fileToolStripMenuItem";
             this.fileToolStripMenuItem.Size = new System.Drawing.Size(54, 30);
@@ -168,38 +184,83 @@
             this.openDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.OpenDiskImage;
             this.openDiskImageToolStripMenuItem.Name = "openDiskImageToolStripMenuItem";
             this.openDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
-            this.openDiskImageToolStripMenuItem.Text = "Open Disk Image";
-            this.openDiskImageToolStripMenuItem.ToolTipText = "Load a disk image into the current drive, overwrites the current drive content in" +
+            this.openDiskImageToolStripMenuItem.Text = "Open Disk Image in Drive 1";
+            this.openDiskImageToolStripMenuItem.ToolTipText = "Load a disk image into drive 1, overwrites the drive 1 content in" +
     " memory.";
             this.openDiskImageToolStripMenuItem.Click += new System.EventHandler(this.openDiskImageToolStripMenuItem_Click);
-            // 
+            //
+            // openDiskImageInDrive2ToolStripMenuItem
+            //
+            this.openDiskImageInDrive2ToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.OpenDiskImage;
+            this.openDiskImageInDrive2ToolStripMenuItem.Name = "openDiskImageInDrive2ToolStripMenuItem";
+            this.openDiskImageInDrive2ToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.openDiskImageInDrive2ToolStripMenuItem.Text = "Open Disk Image in Drive 2";
+            this.openDiskImageInDrive2ToolStripMenuItem.ToolTipText = "Load a disk image into drive 2, overwrites the drive 2 content in memory.";
+            this.openDiskImageInDrive2ToolStripMenuItem.Click += new System.EventHandler(this.openDiskImageInDrive2ToolStripMenuItem_Click);
+            //
             // saveDiskImageToolStripMenuItem
-            // 
+            //
             this.saveDiskImageToolStripMenuItem.BackColor = System.Drawing.SystemColors.Control;
             this.saveDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage;
             this.saveDiskImageToolStripMenuItem.Name = "saveDiskImageToolStripMenuItem";
             this.saveDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
-            this.saveDiskImageToolStripMenuItem.Text = "Save Disk Image";
-            this.saveDiskImageToolStripMenuItem.ToolTipText = "Save the current drive content to a disk image file";
+            this.saveDiskImageToolStripMenuItem.Text = "Save Disk Image in Drive 1";
+            this.saveDiskImageToolStripMenuItem.ToolTipText = "Save the drive 1 content to a disk image file";
             this.saveDiskImageToolStripMenuItem.Click += new System.EventHandler(this.saveDiskImageToolStripMenuItem_Click);
+            //
+            // saveDiskImageInDrive2ToolStripMenuItem
+            //
+            this.saveDiskImageInDrive2ToolStripMenuItem.BackColor = System.Drawing.SystemColors.Control;
+            this.saveDiskImageInDrive2ToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage;
+            this.saveDiskImageInDrive2ToolStripMenuItem.Name = "saveDiskImageInDrive2ToolStripMenuItem";
+            this.saveDiskImageInDrive2ToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.saveDiskImageInDrive2ToolStripMenuItem.Text = "Save Disk Image in Drive 2";
+            this.saveDiskImageInDrive2ToolStripMenuItem.ToolTipText = "Save the drive 2 content to a disk image file";
+            this.saveDiskImageInDrive2ToolStripMenuItem.Click += new System.EventHandler(this.saveDiskImageInDrive2ToolStripMenuItem_Click);
             //
             // mountFolderAsDiskToolStripMenuItem
             //
+            this.mountFolderAsDiskToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem,
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem});
             this.mountFolderAsDiskToolStripMenuItem.Name = "mountFolderAsDiskToolStripMenuItem";
             this.mountFolderAsDiskToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
-            this.mountFolderAsDiskToolStripMenuItem.Text = "Mount Folder as Disk...";
-            this.mountFolderAsDiskToolStripMenuItem.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz and .txt files in a folder and mount it in the current drive";
-            this.mountFolderAsDiskToolStripMenuItem.Click += new System.EventHandler(this.mountFolderAsDiskToolStripMenuItem_Click);
+            this.mountFolderAsDiskToolStripMenuItem.Text = "Mount Folder as Disk";
+            this.mountFolderAsDiskToolStripMenuItem.ToolTipText = "Synthesise a CP-M-DOS disk image from the .vz and .txt files in a folder and mount it in a drive";
+            //
+            // mountFolderAsDiskInDrive1ToolStripMenuItem
+            //
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem.Name = "mountFolderAsDiskInDrive1ToolStripMenuItem";
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem.Size = new System.Drawing.Size(189, 34);
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem.Text = "in Drive 1";
+            this.mountFolderAsDiskInDrive1ToolStripMenuItem.Click += new System.EventHandler(this.mountFolderAsDiskInDrive1ToolStripMenuItem_Click);
+            //
+            // mountFolderAsDiskInDrive2ToolStripMenuItem
+            //
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem.Name = "mountFolderAsDiskInDrive2ToolStripMenuItem";
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem.Size = new System.Drawing.Size(189, 34);
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem.Text = "in Drive 2";
+            this.mountFolderAsDiskInDrive2ToolStripMenuItem.Click += new System.EventHandler(this.mountFolderAsDiskInDrive2ToolStripMenuItem_Click);
             //
             // reformatDiskSectorsToolStripMenuItem
-            // 
+            //
             this.reformatDiskSectorsToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
             this.reformatDiskSectorsToolStripMenuItem.Name = "reformatDiskSectorsToolStripMenuItem";
             this.reformatDiskSectorsToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
-            this.reformatDiskSectorsToolStripMenuItem.Text = "Save Disk image with reformat";
-            this.reformatDiskSectorsToolStripMenuItem.ToolTipText = "Reformat the current drive content into standard sector format and save it to a d" +
+            this.reformatDiskSectorsToolStripMenuItem.Text = "Save Disk image with reformat in Drive 1";
+            this.reformatDiskSectorsToolStripMenuItem.ToolTipText = "Reformat the drive 1 content into standard sector format and save it to a d" +
     "isk image file";
             this.reformatDiskSectorsToolStripMenuItem.Click += new System.EventHandler(this.reformatDiskSectorsToolStripMenuItem_Click);
+            //
+            // reformatDiskSectorsInDrive2ToolStripMenuItem
+            //
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.Name = "reformatDiskSectorsInDrive2ToolStripMenuItem";
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.Text = "Save Disk image with reformat in Drive 2";
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.ToolTipText = "Reformat the drive 2 content into standard sector format and save it to a d" +
+    "isk image file";
+            this.reformatDiskSectorsInDrive2ToolStripMenuItem.Click += new System.EventHandler(this.reformatDiskSectorsInDrive2ToolStripMenuItem_Click);
             //
             // convertDiskImageToolStripMenuItem
             //
@@ -281,9 +342,40 @@
             this.testPreviewFileToolStripMenuItem.Text = "Open Folder";
             this.testPreviewFileToolStripMenuItem.ToolTipText = "Open a folder of .vz files with quick preview";
             this.testPreviewFileToolStripMenuItem.Click += new System.EventHandler(this.testPreviewFileToolStripMenuItem_Click);
-            // 
+            //
+            // diskSettingsSeparatorToolStripMenuItem
+            //
+            this.diskSettingsSeparatorToolStripMenuItem.Name = "diskSettingsSeparatorToolStripMenuItem";
+            this.diskSettingsSeparatorToolStripMenuItem.Size = new System.Drawing.Size(353, 6);
+            //
+            // autosaveDiskWritesToolStripMenuItem
+            //
+            this.autosaveDiskWritesToolStripMenuItem.CheckOnClick = true;
+            this.autosaveDiskWritesToolStripMenuItem.Name = "autosaveDiskWritesToolStripMenuItem";
+            this.autosaveDiskWritesToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.autosaveDiskWritesToolStripMenuItem.Text = "Autosave Disk Writes";
+            this.autosaveDiskWritesToolStripMenuItem.ToolTipText = "When a disk image is mounted from a file, completed sector writes go straight back to that file";
+            this.autosaveDiskWritesToolStripMenuItem.Click += new System.EventHandler(this.autosaveDiskWritesToolStripMenuItem_Click);
+            //
+            // logSectorChangesToolStripMenuItem
+            //
+            this.logSectorChangesToolStripMenuItem.CheckOnClick = true;
+            this.logSectorChangesToolStripMenuItem.Name = "logSectorChangesToolStripMenuItem";
+            this.logSectorChangesToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.logSectorChangesToolStripMenuItem.Text = "Log Sector Changes";
+            this.logSectorChangesToolStripMenuItem.ToolTipText = "Journal every sector a running machine changes, old and new contents in hex, to a log file beside the disk image";
+            this.logSectorChangesToolStripMenuItem.Click += new System.EventHandler(this.logSectorChangesToolStripMenuItem_Click);
+            //
+            // chooseSectorLogFileToolStripMenuItem
+            //
+            this.chooseSectorLogFileToolStripMenuItem.Name = "chooseSectorLogFileToolStripMenuItem";
+            this.chooseSectorLogFileToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.chooseSectorLogFileToolStripMenuItem.Text = "Choose Sector Log File...";
+            this.chooseSectorLogFileToolStripMenuItem.ToolTipText = "Where the sector change journal is written; empty means beside the mounted disk image";
+            this.chooseSectorLogFileToolStripMenuItem.Click += new System.EventHandler(this.chooseSectorLogFileToolStripMenuItem_Click);
+            //
             // exitToolStripMenuItem
-            // 
+            //
             this.exitToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.exit;
             this.exitToolStripMenuItem.Name = "exitToolStripMenuItem";
             this.exitToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
@@ -957,8 +1049,13 @@
         private System.Windows.Forms.ToolStripMenuItem displayToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem debugToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem openDiskImageInDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem saveDiskImageInDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem mountFolderAsDiskToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem mountFolderAsDiskInDrive1ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem mountFolderAsDiskInDrive2ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsInDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openvzFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveBasicProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveMachinecodeProgramToolStripMenuItem;
@@ -1011,6 +1108,10 @@
         private System.Windows.Forms.ToolStripMenuItem extractVzProgramsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
+        private System.Windows.Forms.ToolStripSeparator diskSettingsSeparatorToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem autosaveDiskWritesToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem logSectorChangesToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem chooseSectorLogFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem copyTextToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveTextFileToolStripMenuItem;

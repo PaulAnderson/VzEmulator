@@ -259,35 +259,208 @@ namespace VzEmulator
             return addressRange;
         }
 
-        public void SaveDiskImage(string fileName, bool reFormat=false)
+        //The drive number the interface and the menus use is one-based, as it always has
+        //been; the drive itself counts from zero.
+        public void SaveDiskImage(string fileName, int driveNo = 1, bool reFormat = false)
         {
-            _machine.Drive.SaveDiskImage(fileName, reFormat);
+            _machine.Drive.SaveDiskImage(fileName, driveNo - 1, reFormat);
+        }
+
+        //Arm or disarm per-sector autosave on both drives, wherever a mounted medium has a
+        //file to write back to - the menu toggle's whole job. A medium with no file of its
+        //own (a folder mount, a memory-only load) is simply skipped.
+        public void SetAutosave(bool enabled)
+        {
+            for (var driveIndex = 0; driveIndex < 2; driveIndex++)
+            {
+                if (enabled)
+                {
+                    var fileName = _machine.Drive.ImageFileName(driveIndex);
+                    if (fileName != null)
+                        _machine.Drive.EnableAutosave(fileName, driveIndex);
+                }
+                else
+                {
+                    _machine.Drive.DisableAutosave(driveIndex);
+                }
+            }
+        }
+
+        //Whether a drive's medium differs from the file it was mounted from, and the name
+        //of that file if it has one - the exit prompt's questions.
+        public bool HasUnsavedChanges(int driveNo)
+        {
+            return _machine.Drive.HasUnsavedChanges(driveNo - 1);
+        }
+        public string ImageFileName(int driveNo)
+        {
+            return _machine.Drive.ImageFileName(driveNo - 1);
         }
 
         //The drive currently mounted, so a watcher can show the machine's disk state as it is
         //now rather than only the events it has raised.
         public IDrive Drive => _machine.Drive;
 
-        public void LoadDiskImage(string fileName)
+        //The stock geometry a mounted image can be persisted from as it stands: 40 tracks
+        //of 16 sectors, the size every .dsk in common circulation has.
+        private const int StandardDiskImageSize = 99200;
+
+        //What the mount-choice dialog decided for an image that is not a standard .dsk.
+        private enum MountChoice { Convert, MemoryOnly, Cancel }
+
+        //Mount an image, on a chosen drive, and say in one line what happened - whether
+        //writes persist by themselves now or only through an explicit save. The status
+        //line is the caller's to display.
+        public string LoadDiskImage(string fileName, int driveNo = 1)
         {
             var fileContents = File.ReadAllBytes(fileName);
+
             //A flux capture is mounted from the file itself, so the name it reports and the
             //media-changed event it raises come from one path. A disk image that needed
             //inspecting or repairing is mounted from the bytes the import produced, named
             //after the file it came from.
             if (ScpImage.IsScpFormat(fileContents))
-            {
-                _machine.UseFluxDrives(true);
-                _machine.Drive.LoadDiskImage(fileName);
-                return;
-            }
+                return LoadFluxCapture(fileName, fileContents, driveNo);
 
+            var originalIsStandard = fileContents.Length == StandardDiskImageSize;
             fileContents = InspectSectorImage(fileName, fileContents);
             if (fileContents == null)
-                return; //the user called the import off
+                return null; //the user called the import off
+
+            if (originalIsStandard)
+            {
+                //A standard .dsk: the file on disk is a valid target for the machine's
+                //own writes, so autosave can be armed straight away.
+                _machine.UseFluxDrives(false);
+                _machine.Drive.LoadDiskImage(fileContents, fileName, driveNo - 1);
+                if (EmulatorSettings.AutosaveDisks)
+                {
+                    _machine.Drive.EnableAutosave(fileName, driveNo - 1);
+                    return $"Opened {Path.GetFileName(fileName)} in drive {driveNo}. Autosave is on - completed sector writes go straight back to the file.";
+                }
+                return $"Opened {Path.GetFileName(fileName)} in drive {driveNo}. In memory only - save it to persist changes.";
+            }
+
+            //Anything else - a flat image, an odd geometry, a repaired one - has no file
+            //the machine can save back to as it stands. The user chooses.
+            var choice = OfferConvertOrMemory(fileName);
+            if (choice == MountChoice.Cancel)
+                return null;
 
             _machine.UseFluxDrives(false);
-            _machine.Drive.LoadDiskImage(fileContents, fileName);
+            if (choice == MountChoice.MemoryOnly)
+            {
+                _machine.Drive.LoadDiskImage(fileContents, fileName, driveNo - 1);
+                return $"Opened {Path.GetFileName(fileName)} in drive {driveNo} in memory only - save it as a standard .dsk to persist changes.";
+            }
+
+            var dskFileName = AskForConvertedDiskName(fileName);
+            if (dskFileName == null)
+                return null;
+            WriteFileAtomically(dskFileName, fileContents);
+            _machine.Drive.LoadDiskImage(fileContents, dskFileName, driveNo - 1);
+            _machine.Drive.EnableAutosave(dskFileName, driveNo - 1);
+            return $"Converted {Path.GetFileName(fileName)} to {Path.GetFileName(dskFileName)} and mounted it in drive {driveNo}. Autosave is on.";
+        }
+
+        //A capture that is not being converted is mounted as it stands, on the flux drive,
+        //where nothing persists but a whole-medium save: the capture is a read-only
+        //witness of the original disk, and the medium counts as unsaved from the moment
+        //it goes in.
+        private string LoadFluxCapture(string fileName, byte[] fileContents, int driveNo)
+        {
+            var choice = OfferConvertOrMemory(fileName);
+            if (choice == MountChoice.Cancel)
+                return null;
+            if (choice == MountChoice.MemoryOnly)
+            {
+                _machine.UseFluxDrives(true);
+                _machine.Drive.LoadDiskImage(fileName, driveNo - 1);
+                return $"Opened {Path.GetFileName(fileName)} in drive {driveNo} as a flux capture in memory. Save Disk Image writes it back as a .dsk; nothing persists until then.";
+            }
+
+            var dskFileName = AskForConvertedDiskName(fileName);
+            if (dskFileName == null)
+                return null;
+            try
+            {
+                ConvertFluxCaptureToDisk(fileContents, dskFileName);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Conversion failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+            var converted = File.ReadAllBytes(dskFileName);
+            _machine.UseFluxDrives(false);
+            _machine.Drive.LoadDiskImage(converted, dskFileName, driveNo - 1);
+            _machine.Drive.EnableAutosave(dskFileName, driveNo - 1);
+            return $"Converted {Path.GetFileName(fileName)} to {Path.GetFileName(dskFileName)} and mounted it in drive {driveNo}. Autosave is on.";
+        }
+
+        //What a non-standard image means for persistence: it has no file a running machine
+        //can be saved back to as it stands. Yes converts it to a standard .dsk now, which
+        //mounts the converted file with autosave armed; No mounts it as it stands, in
+        //memory only; Cancel abandons the mount.
+        private MountChoice OfferConvertOrMemory(string fileName)
+        {
+            var answer = MessageBox.Show(
+                string.Format("{0} is not a standard 99,200-byte disk image, so a running machine cannot save its changes back to it sector by sector.\n\nYes converts it to a standard .dsk now and mounts that, with autosave on.\nNo mounts it as it stands, in memory only - changes are kept only if you save them to a standard .dsk yourself.",
+                    Path.GetFileName(fileName)),
+                "Non-standard disk image", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Yes) return MountChoice.Convert;
+            if (answer == DialogResult.No) return MountChoice.MemoryOnly;
+            return MountChoice.Cancel;
+        }
+
+        //Where the converted image goes. Offered the image's own name, made into a .dsk.
+        private string AskForConvertedDiskName(string fileName)
+        {
+            var saveDlg = new SaveFileDialog()
+            {
+                AddExtension = true,
+                DefaultExt = "dsk",
+                Filter = "Disk images (*.dsk)|*.dsk",
+                FileName = Path.GetFileNameWithoutExtension(fileName) + ".dsk"
+            };
+            return saveDlg.ShowDialog() == DialogResult.OK ? saveDlg.FileName : null;
+        }
+
+        //Decode a capture to sectors and write it as a disk image, refusing to drop
+        //anything - the same analysis the conversion menu item runs, so the two cannot
+        //disagree. A two-sided capture asks which surface to keep.
+        private void ConvertFluxCaptureToDisk(byte[] scpContents, string dskFileName)
+        {
+            var image = new ScpImage(scpContents);
+            var side = 0;
+            if (image.SidesPresent > 1)
+            {
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+            var medium = new FluxDisk(image, side);
+            var report = DiskConverter.Analyse(medium);
+            if (!report.Writable)
+                throw new Exception(report.Summary);
+            DiskConverter.WriteDiskImage(medium, dskFileName);
+        }
+
+        //A whole-file write that cannot leave the target half-written: the bytes go to a
+        //temp file, which replaces the target in one move when it is complete.
+        private static void WriteFileAtomically(string path, byte[] contents)
+        {
+            var tempPath = path + ".tmp";
+            using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+            {
+                stream.Write(contents, 0, contents.Length);
+            }
+            if (File.Exists(path))
+                File.Replace(tempPath, path, null);
+            else
+                File.Move(tempPath, path);
         }
 
         //What a disk image import checks and offers before mounting: the CR damage a
@@ -328,12 +501,14 @@ namespace VzEmulator
 
         //F10: mount a folder of .vz files as a CP-M-DOS disk. The folder is synthesised
         //into a complete sector image and mounted the same way LoadDiskImage mounts a .dsk,
-        //swapping in the sector drive if the machine is on flux drives.
-        public FolderDiskMount MountFolderAsDisk(string folderPath)
+        //swapping in the sector drive if the machine is on flux drives. The image has no
+        //file of its own, so nothing autosaves: writes count as unsaved until an explicit
+        //save gives them a file.
+        public FolderDiskMount MountFolderAsDisk(string folderPath, int driveNo = 1)
         {
             var mount = FolderDiskBuilder.Build(folderPath);
             _machine.UseFluxDrives(false);
-            _machine.Drive.LoadDiskImage(mount.Image);
+            _machine.Drive.LoadDiskImage(mount.Image, driveNo - 1);
             return mount;
         }
 

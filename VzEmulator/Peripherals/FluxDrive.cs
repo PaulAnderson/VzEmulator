@@ -46,6 +46,26 @@ namespace VzEmulator.Peripherals
         public IMemoryAccessor Disk0 => diskContent[0];
         public IMemoryAccessor Disk1 => diskContent[1];
 
+        //A flux medium persists only through an explicit save - the capture it was
+        //mounted from is a read-only witness of the original disk - so a mounted medium
+        //counts as unsaved from the moment it goes in.
+        bool[] mediaLoaded = { false, false };
+
+        public bool HasUnsavedChanges()
+        {
+            return HasUnsavedChanges(0) || HasUnsavedChanges(1);
+        }
+        public bool HasUnsavedChanges(int driveIndex)
+        {
+            return mediaLoaded[driveIndex];
+        }
+        public string ImageFileName(int driveIndex)
+        {
+            //The flux drive keeps one image name for the drive as a whole, so a name is
+            //only reported for a drive that has a medium in.
+            return mediaLoaded[driveIndex] ? currentImageFileName : null;
+        }
+
         //The live state of the drive for watchers to display.
         public string CurrentImageFileName => currentImageFileName;
         public int CurrentHeadTrack => diskCurrentTrack;
@@ -336,6 +356,13 @@ namespace VzEmulator.Peripherals
 
             //log write event
             OnWrite(sectorTrack, sectorNo, writeLog.ToArray(), endPosition - writeLog.Count);
+
+            //No per-sector persistence here, unlike the sector-level drive: a FluxDisk
+            //is a bit-level medium with no file behind it to write sectors back to, and
+            //the capture the medium was mounted from is never touched. Flux writes
+            //survive only through an explicit Save Disk Image, which refuses to drop
+            //anything. Flux autosave exists only after an .scp is converted to .dsk and
+            //remounted on the sector drive.
         }
 
         //The stepper nibble the ROM writes to port 0x10 walks a Gray-code cycle. The ROM's own
@@ -419,7 +446,12 @@ namespace VzEmulator.Peripherals
 
         public void LoadFluxImage(ScpImage image)
         {
-            diskContent[activeDrive] = new FluxDisk(image);
+            LoadFluxImage(image, activeDrive);
+        }
+        internal void LoadFluxImage(ScpImage image, int driveIndex)
+        {
+            diskContent[driveIndex] = new FluxDisk(image);
+            mediaLoaded[driveIndex] = true;
             diskPosition = 0;
             ClampHeadPosition();
             diskLocationOntrack = 0;
@@ -431,12 +463,16 @@ namespace VzEmulator.Peripherals
 
         public void LoadDiskImage(string fileName)
         {
+            LoadDiskImage(fileName, activeDrive);
+        }
+        public void LoadDiskImage(string fileName, int driveIndex)
+        {
             currentImageFileName = fileName;
-            LoadFluxImage(new ScpImage(File.ReadAllBytes(fileName)));
+            LoadFluxImage(new ScpImage(File.ReadAllBytes(fileName)), driveIndex);
             OnDriveStatusChangeEvent(new DriveStatusChange
             {
                 ChangeType = DriveStatusChangeType.MediaChanged,
-                DriveNumber = activeDrive,
+                DriveNumber = driveIndex,
                 ImageFileName = currentImageFileName
             });
         }
@@ -446,22 +482,49 @@ namespace VzEmulator.Peripherals
             //the presenter swaps in the sector drive before mounting.
             throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
         }
+        public void LoadDiskImage(byte[] contents, int driveIndex)
+        {
+            //The same refusal, aimed at a chosen drive.
+            throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
+        }
         public void LoadDiskImage(byte[] contents, string fileName)
         {
             //The same, whatever name comes with the bytes.
             throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
         }
+        public void LoadDiskImage(byte[] contents, string fileName, int driveIndex)
+        {
+            //The same, whatever name comes with the bytes, aimed at a chosen drive.
+            throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
+        }
 
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {
+            SaveDiskImage(fileName, activeDrive, reFormat);
+        }
+        public void SaveDiskImage(string fileName, int driveIndex, bool reFormat = false)
+        {
             //A flux medium can only be written back as a sector image if nothing is dropped.
             //The same analysis the conversion menu item uses, so the two cannot disagree.
-            var medium = diskContent[activeDrive];
+            //The reFormat flag has no meaning here: a capture is written back as it stands
+            //or not at all.
+            var medium = diskContent[driveIndex];
             var report = DiskConverter.Analyse(medium);
             if (!report.Writable)
                 throw new Exception(report.Summary);
 
             DiskConverter.WriteDiskImage(medium, fileName);
+        }
+
+        public void EnableAutosave(string fileName, int driveIndex)
+        {
+            //A no-op by design: a FluxDisk is a bit-level medium with no sector file to
+            //write back to. Flux autosave exists only after an .scp is converted to .dsk
+            //and remounted on the sector drive.
+        }
+        public void DisableAutosave(int driveIndex)
+        {
+            //As above: nothing to disarm.
         }
 
         public void AttachDriveWatcher(IDriveWatcher watcher)

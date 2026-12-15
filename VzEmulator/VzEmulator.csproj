@@ -140,6 +140,7 @@
     <Compile Include="MachineRunner.cs" />
     <Compile Include="MachinePresenter.cs" />
     <Compile Include="MachineStats.cs" />
+    <Compile Include="EmulatorSettings.cs" />
     <Compile Include="frmRomSlots.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -180,6 +181,7 @@
     <Compile Include="Peripherals\ScpImage.cs" />
     <Compile Include="Peripherals\DiskConverter.cs" />
     <Compile Include="Peripherals\Drive.cs" />
+    <Compile Include="Peripherals\SectorChangeLog.cs" />
     <Compile Include="Peripherals\IPeripheral.cs" />
     <Compile Include="Peripherals\MemoryLatch.cs" />
     <Compile Include="Peripherals\Keyboard.cs" />

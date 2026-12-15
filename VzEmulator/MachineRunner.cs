@@ -318,12 +318,15 @@ namespace VzEmulator
             return addressRange;
         }
 
-        public void SaveDiskImage(string fileName, bool reFormat=false)
+        //The headless path: no dialogs, no drive-selection questions, so a non-standard
+        //image is mounted as it stands and nothing autosaves. Drive numbers are one-based,
+        //as everywhere above the drive itself.
+        public void SaveDiskImage(string fileName, int driveNo = 1, bool reFormat = false)
         {
-            _machine.Drive.SaveDiskImage(fileName, reFormat);
+            _machine.Drive.SaveDiskImage(fileName, driveNo - 1, reFormat);
         }
 
-        public void LoadDiskImage(string fileName)
+        public void LoadDiskImage(string fileName, int driveNo = 1)
         {
             var fileContents = File.ReadAllBytes(fileName);
             if (ScpImage.IsScpFormat(fileContents))
@@ -334,7 +337,7 @@ namespace VzEmulator
             else
             {
                 _machine.UseFluxDrives(false);
-                _machine.Drive.LoadDiskImage(fileName);
+                _machine.Drive.LoadDiskImage(fileContents, fileName, driveNo - 1);
             }
         }
 
