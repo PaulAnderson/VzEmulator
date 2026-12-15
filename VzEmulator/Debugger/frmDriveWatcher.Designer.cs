@@ -311,17 +311,19 @@ namespace VzEmulator.Debugger
             "Fill state",
             "Data density",
             "Files",
-            "Files + data"});
+            "Files + data",
+            "Activity glow",
+            "Heat map"});
             this.colourModeComboBox.Location = new System.Drawing.Point(65, 34);
             this.colourModeComboBox.Name = "colourModeComboBox";
-            this.colourModeComboBox.Size = new System.Drawing.Size(121, 28);
+            this.colourModeComboBox.Size = new System.Drawing.Size(160, 28);
             this.colourModeComboBox.TabIndex = 8;
             this.colourModeComboBox.SelectedIndexChanged += new System.EventHandler(this.colourModeComboBox_SelectedIndexChanged);
             //
             // alignCaptionLabel
             //
             this.alignCaptionLabel.AutoSize = true;
-            this.alignCaptionLabel.Location = new System.Drawing.Point(216, 38);
+            this.alignCaptionLabel.Location = new System.Drawing.Point(246, 38);
             this.alignCaptionLabel.Name = "alignCaptionLabel";
             this.alignCaptionLabel.Size = new System.Drawing.Size(63, 20);
             this.alignCaptionLabel.TabIndex = 9;
@@ -334,10 +336,11 @@ namespace VzEmulator.Debugger
             this.alignModeComboBox.Items.AddRange(new object[] {
             "Aligned",
             "Pseudo-aligned",
-            "Original positions"});
-            this.alignModeComboBox.Location = new System.Drawing.Point(285, 34);
+            "Original positions",
+            "Physical skew"});
+            this.alignModeComboBox.Location = new System.Drawing.Point(315, 34);
             this.alignModeComboBox.Name = "alignModeComboBox";
-            this.alignModeComboBox.Size = new System.Drawing.Size(141, 28);
+            this.alignModeComboBox.Size = new System.Drawing.Size(170, 28);
             this.alignModeComboBox.TabIndex = 10;
             this.alignModeComboBox.SelectedIndexChanged += new System.EventHandler(this.alignModeComboBox_SelectedIndexChanged);
             //

@@ -36,10 +36,22 @@ namespace VzEmulator.Debugger
         private IMemoryAccessor displayedMedia;
         private int lastActivityTicks;
 
+        //The card that follows the pointer and the card a click pins in place: created the
+        //first time either is needed, and kept thereafter so its content cache survives.
+        private SectorHoverCard hoverCard;
+        private SectorHoverCard pinnedCard;
+        private VzBasicDetokenizer detokenizer;
+        private bool detokenizerTried;
+
+        //What the drive has been doing to each sector, for the two activity colour modes:
+        //fed from the drive's own read and write events below, read by the rings live.
+        private readonly SectorActivityTracker activityTracker = new SectorActivityTracker();
+
         public frmDriveWatcher()
         {
             InitializeComponent();
             ringView.Scanner = scanner;
+            ringView.Activity = activityTracker;
             trackStrip.Scanner = scanner;
             fileLegendListBox.DrawMode = DrawMode.OwnerDrawFixed;
             fileLegendListBox.DrawItem += fileLegendListBox_DrawItem;
@@ -49,10 +61,79 @@ namespace VzEmulator.Debugger
             colourModeComboBox.SelectedIndex = 1;
             alignModeComboBox.SelectedIndex = 0;
             ringView.SectorClicked += RingView_SectorClicked;
+            ringView.SectorHoverChanged += RingView_SectorHoverChanged;
+            ringView.SectorHoverLeft += RingView_SectorHoverLeft;
+            ringView.SectorRightClicked += RingView_SectorRightClicked;
             animationTimer = new Timer { Interval = PollIntervalMs };
             animationTimer.Tick += AnimationTimerTick;
             animationTimer.Start();
-            FormClosed += (sender, e) => animationTimer.Dispose();
+            FormClosed += (sender, e) =>
+            {
+                animationTimer.Dispose();
+                if (hoverCard != null)
+                    hoverCard.Dispose();
+                if (pinnedCard != null)
+                    pinnedCard.Dispose();
+            };
+        }
+
+        //The keyword table behind the card's BASIC pane, read once from the ROM the machine
+        //is running and kept for the window's life; a ROM that yields no table leaves the
+        //card showing bytes rather than retrying on every hover.
+        private void EnsureDetokenizer()
+        {
+            if (detokenizerTried)
+                return;
+            detokenizerTried = true;
+            try
+            {
+                var romImage = Presenter != null && Presenter.Roms != null
+                    ? Presenter.Roms.BuildImage(true)
+                    : null;
+                detokenizer = VzBasicDetokenizer.BuildFromRomImage(romImage);
+            }
+            catch (Exception)
+            {
+                //A ROM the slots refuse to assemble is no worse than none: BuildFromRomImage
+                //falls back to its embedded table on a null image.
+                detokenizer = VzBasicDetokenizer.BuildFromRomImage(null);
+            }
+        }
+
+        //A card of either kind, made on first need, sharing the scanner, the detokeniser and
+        //the slot-to-sector conversion that the rest of the window uses.
+        private SectorHoverCard EnsureCard(bool pinned)
+        {
+            EnsureDetokenizer();
+            return pinned
+                ? (pinnedCard ?? (pinnedCard = new SectorHoverCard(true, scanner, detokenizer, SectorOfSlot)))
+                : (hoverCard ?? (hoverCard = new SectorHoverCard(false, scanner, detokenizer, SectorOfSlot)));
+        }
+
+        //The pointer resting on a sector: the card shows what it holds beside the pointer.
+        //A pinned card has its work to do - the click that pinned it meant it to stay - so
+        //hovers are ignored until it is dismissed.
+        private void RingView_SectorHoverChanged(object sender, SectorClickEventArgs e)
+        {
+            if (pinnedCard != null && pinnedCard.Visible)
+                return;
+            var card = EnsureCard(false);
+            card.ShowHover(e.Track, e.Slot, ringView.PointToScreen(Cursor.Position));
+        }
+
+        private void RingView_SectorHoverLeft(object sender, EventArgs e)
+        {
+            if (hoverCard != null)
+                hoverCard.Hide();
+        }
+
+        //Alt-tabbing away stands the hover card down with it: what the pointer left behind
+        //on a sector is not worth a shadow on another window.
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (hoverCard != null)
+                hoverCard.Hide();
         }
 
         void IDriveWatcher.NotifyDriveStatusChange(DriveStatusChange changeData)
@@ -75,7 +156,14 @@ namespace VzEmulator.Debugger
             {
                 case DriveStatusChangeType.MediaChanged:
                     displayedMedia = null;
+                    //The card names sectors of the disk that just left; whatever is mounted
+                    //next earns a fresh reading.
+                    if (hoverCard != null)
+                        hoverCard.Hide();
                     scanner.Scan(MediumFor(changeData.DriveNumber));
+                    //The counts belong to the disk that just left: stand everything cold
+                    //for whatever is mounted next.
+                    activityTracker.Resize(scanner.TrackCount, scanner.SectorsPerTrack);
                     AppendLog("MOUNT " + (changeData.ImageFileName ?? "(unnamed image)"));
                     break;
                 case DriveStatusChangeType.Control:
@@ -86,6 +174,7 @@ namespace VzEmulator.Debugger
                         + (changeData.HeadBetweenTracks ? " (head between tracks)" : "")
                         + " S" + changeData.CurrentSector
                         + " @ 0x" + changeData.DataLocation.ToString("X4"));
+                    RecordSectorActivity(true, changeData);
                     break;
                 case DriveStatusChangeType.DataWrite:
                     AppendLog("WRITE T" + changeData.CurrentTrack
@@ -93,6 +182,7 @@ namespace VzEmulator.Debugger
                         + " " + (changeData.bytesWritten == null ? 0 : changeData.bytesWritten.Length)
                         + " bytes @ 0x" + changeData.DataLocation.ToString("X4")
                         + HexPreview(changeData.bytesWritten));
+                    RecordSectorActivity(false, changeData);
                     //What was written has changed the picture of that sector, so the
                     //representation refreshes as the emulator writes - unless the option
                     //below the log says to leave it be.
@@ -137,6 +227,9 @@ namespace VzEmulator.Debugger
                 {
                     displayedMedia = media;
                     scanner.Scan(media);
+                    //A different medium underneath, whether swapped in or mounted by a
+                    //change the event path missed: the activity counts start cold again.
+                    activityTracker.Resize(scanner.TrackCount, scanner.SectorsPerTrack);
                     ringView.Invalidate();
                     trackStrip.Invalidate();
                     UpdateFileLegend();
@@ -160,6 +253,14 @@ namespace VzEmulator.Debugger
                 driveLabel.Text = "D" + (drive.ActiveDriveNumber + 1);
             }
 
+            //The glow is painted from the clock, not from events: while any sector's glow
+            //is still fading - and the rings are in the mode that shows it - the platter
+            //must keep being redrawn. Idle, the check is a few hundred compares and
+            //nothing more.
+            if (ringView.ColourMode == RingColourMode.ActivityGlow
+                && activityTracker.HasRecentActivity(Environment.TickCount, SectorActivityTracker.GlowMs + 200))
+                ringView.Invalidate();
+
             spinLabel.Text = active ? "Spinning" : "Idle";
             spinLabel.ForeColor = active ? Color.Green : Color.DimGray;
         }
@@ -176,6 +277,12 @@ namespace VzEmulator.Debugger
                     break;
                 case 3:
                     ringView.ColourMode = RingColourMode.FilesAndData;
+                    break;
+                case 4:
+                    ringView.ColourMode = RingColourMode.ActivityGlow;
+                    break;
+                case 5:
+                    ringView.ColourMode = RingColourMode.CumulativeHeat;
                     break;
                 default:
                     ringView.ColourMode = RingColourMode.DataDensity;
@@ -194,6 +301,9 @@ namespace VzEmulator.Debugger
                 case 2:
                     ringView.AlignmentMode = RingAlignmentMode.OriginalPositions;
                     break;
+                case 3:
+                    ringView.AlignmentMode = RingAlignmentMode.PhysicalSkew;
+                    break;
                 default:
                     ringView.AlignmentMode = RingAlignmentMode.Aligned;
                     break;
@@ -209,9 +319,28 @@ namespace VzEmulator.Debugger
                 ? scanner.Files[index].Name : null;
         }
 
-        //Clicking a sector opens its own 154 bytes - IDAM, data, checksum - in the memory
-        //viewer, the way Debug -> Edit disk opens the whole medium.
+        //Clicking a sector pins its card beside the pointer: the same reading the hover gave,
+        //now scrollable and copyable, and dismissed by escape or by a click anywhere else.
+        //Re-clicking a sector re-pins, so the first pinned card goes before the new one.
         private void RingView_SectorClicked(object sender, SectorClickEventArgs e)
+        {
+            if (pinnedCard != null)
+            {
+                //A click on the ring has already taken the activation - and with it the
+                //card - away; a card still standing is the exception, and closes in turn.
+                if (!pinnedCard.IsDisposed)
+                    pinnedCard.Close();
+                pinnedCard = null;
+            }
+            if (hoverCard != null)
+                hoverCard.Hide();
+            var card = EnsureCard(true);
+            card.Pin(e.Track, e.Slot, ringView.PointToScreen(Cursor.Position));
+        }
+
+        //Right-clicking a sector opens its own 154 bytes - IDAM, data, checksum - in the
+        //memory viewer, the way Debug -> Edit disk opens the whole medium.
+        private void RingView_SectorRightClicked(object sender, SectorClickEventArgs e)
         {
             var medium = scanner.Medium;
             if (medium == null)
@@ -423,6 +552,62 @@ namespace VzEmulator.Debugger
                 return disk.SectorOfSlot(slot);
             var order = Disk.KnownSectorOrder(scanner.SectorsPerTrack);
             return order[slot % order.Length];
+        }
+
+        //The physical slot a logical sector sits in, per the medium's interleave, with the
+        //slots themselves scanned when the interleave does not know the sector - the scan
+        //is what catches the sectors a learned interleave leaves out. -1 when the medium
+        //holds no such sector at all.
+        private int SlotOfSector(int logicalSector)
+        {
+            var flux = scanner.Medium as FluxDisk;
+            if (flux != null)
+            {
+                var slot = flux.SlotOfSector(logicalSector);
+                if (slot >= 0)
+                    return slot;
+            }
+            var disk = scanner.Medium as Disk;
+            if (disk != null)
+            {
+                var slot = disk.SlotOfSector(logicalSector);
+                if (slot >= 0)
+                    return slot;
+            }
+            for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
+            {
+                if (SectorOfSlot(slot) == logicalSector)
+                    return slot;
+            }
+            return -1;
+        }
+
+        //The drive's read or write of a sector, tallied for the activity colour modes.
+        //The read path's data location is the slot's own offset into the track, so the
+        //slot falls out of the division; the write path's current sector is logical and
+        //the interleave turns it back. Either way an event that names no sector the
+        //medium knows is dropped rather than tallied against slot zero.
+        private void RecordSectorActivity(bool isRead, DriveStatusChange changeData)
+        {
+            if (scanner.TrackCount <= 0 | scanner.SectorsPerTrack <= 0)
+                return;
+            int slot = -1;
+            if (isRead && changeData.DataLocation >= 0)
+            {
+                slot = changeData.DataLocation / DiskSectorScanner.SectorSlotLength;
+                if (slot >= scanner.SectorsPerTrack)
+                    slot = -1;
+            }
+            if (slot < 0)
+            {
+                slot = SlotOfSector(changeData.CurrentSector);
+                if (slot < 0)
+                    return;
+            }
+            if (isRead)
+                activityTracker.RecordRead(changeData.CurrentTrack, slot, Environment.TickCount);
+            else
+                activityTracker.RecordWrite(changeData.CurrentTrack, slot, Environment.TickCount);
         }
 
         //The medium of a drive number, null when there is no machine or no drive behind it.

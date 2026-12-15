@@ -21,13 +21,32 @@ namespace VzEmulator.Debugger
 
     //One file claimed by the CP/M-DOS directory: its name and where it starts. SectorCount
     //is filled in by walking the chain pointers, so a file whose chain is broken or loops
-    //still reports the sectors that were reachable.
+    //still reports the sectors that were reachable. FileType is the record's first byte -
+    //'T' for a BASIC file, 'B' for a binary, 'D' for data - and the load addresses are the
+    //directory record's start and end words: the low and high ends of the address range
+    //the file occupies in memory as it loads.
     public class DiskFile
     {
         public string Name;
+        public char FileType;
         public int StartTrack;
         public int StartSector;
+        public int StartAddress;
+        public int EndAddress;
         public int SectorCount;
+    }
+
+    //What a single sector's link says about the file the directory chains through it: which
+    //file, how far into its chain the sector sits, the address the sector's 126 bytes load
+    //at, and the link bytes it holds at 126 and 127. A sector no file claims has no entry.
+    public class SectorLinkInfo
+    {
+        public string Name;
+        public char FileType;
+        public int ChainIndex;
+        public int LoadAddress;
+        public int NextTrack;
+        public int NextSector;
     }
 
     //Reads a disk image and classifies every sector of every track, the way the sector maps
@@ -93,7 +112,7 @@ namespace VzEmulator.Debugger
         //offset: its bytes are untrustworthy either way.
         private int[] sectorDataAt;
         private readonly List<DiskFile> files = new List<DiskFile>();
-        private readonly Dictionary<int, string> fileOfSector = new Dictionary<int, string>();
+        private readonly Dictionary<int, SectorLinkInfo> sectorLinks = new Dictionary<int, SectorLinkInfo>();
         //How many of each file's claimed sectors fail to verify, filled in with the chain
         //walks. A file the directory chains through never appears; the rest hold a count.
         private readonly Dictionary<string, int> damagedSectorsByFile = new Dictionary<string, int>();
@@ -192,8 +211,71 @@ namespace VzEmulator.Debugger
         public string FileOf(int track, int slot)
         {
             EnsureScanned();
-            string name;
-            return fileOfSector.TryGetValue(track * SectorsPerTrack + slot, out name) ? name : null;
+            SectorLinkInfo link;
+            return sectorLinks.TryGetValue(track * SectorsPerTrack + slot, out link) ? link.Name : null;
+        }
+
+        //The full picture of what a sector's link says, for a viewer that wants more than
+        //the name: the file, the sector's place in the chain, its load address, and the
+        //next link as stored. False when no file claims the sector.
+        public bool TryGetSectorLink(int track, int slot, out SectorLinkInfo link)
+        {
+            EnsureScanned();
+            return sectorLinks.TryGetValue(track * SectorsPerTrack + slot, out link);
+        }
+
+        //The whole file a sector belongs to, concatenated from the first sector of its
+        //chain through the links to its end, together with the address it loads at. The
+        //image holds the file's 126 payload bytes per sector - link bytes included in none
+        //of them - so a viewer can disassemble or render the file as one block of memory
+        //rather than one sector at a time. False when no file claims the sector, when the
+        //chain breaks or loops, or when the file is larger than the medium could hold.
+        public bool TryBuildChainImage(int track, int slot, out byte[] image, out int baseAddress)
+        {
+            image = null;
+            baseAddress = 0;
+            EnsureScanned();
+            SectorLinkInfo link;
+            if (!sectorLinks.TryGetValue(track * SectorsPerTrack + slot, out link))
+                return false;
+            var file = FindFile(link.Name);
+            if (file == null)
+                return false;
+            baseAddress = file.StartAddress;
+
+            var visited = new HashSet<int>();
+            var payload = new List<byte>(Math.Max(0, file.SectorCount) * 126);
+            int curTrack = file.StartTrack;
+            int curSector = file.StartSector;
+            for (int step = 0; step < TrackCount * SectorsPerTrack; step++)
+            {
+                if (curTrack >= TrackCount || curSector < 0 || curSector >= SectorsPerTrack)
+                    break;
+                int curSlot = SlotForSector(curSector);
+                if (!visited.Add(curTrack * SectorsPerTrack + curSlot))
+                    return false;                     // a loop is a broken chain, not an image
+                var data = ReadSectorData(curTrack, curSlot);
+                for (int i = 0; i < 126; i++)
+                    payload.Add(data[i]);
+                if (data[126] == 0 && data[127] == 0)
+                    break;
+                curTrack = data[126];
+                curSector = data[127];
+            }
+            image = payload.ToArray();
+            return true;
+        }
+
+        //The file entry by name, or null: names are unique in a directory, and the links
+        //hold the name rather than the entry itself so a walk can stay cheap.
+        private DiskFile FindFile(string name)
+        {
+            foreach (var file in files)
+            {
+                if (file.Name == name)
+                    return file;
+            }
+            return null;
         }
 
         //How many of the sectors a file's chain claimed do not verify: zero for a file the
@@ -247,7 +329,7 @@ namespace VzEmulator.Debugger
         private void ParseFileSystem()
         {
             files.Clear();
-            fileOfSector.Clear();
+            sectorLinks.Clear();
             damagedSectorsByFile.Clear();
             Array.Clear(allocatedSector, 0, allocatedSector.Length);
 
@@ -265,13 +347,13 @@ namespace VzEmulator.Debugger
         //file of that many sectors is entirely there.
         private void CountDamagedSectors()
         {
-            foreach (var pair in fileOfSector)
+            foreach (var pair in sectorLinks)
             {
                 if (sectorStates[pair.Key] != SectorFillState.Damaged)
                     continue;
                 int damaged;
-                damagedSectorsByFile.TryGetValue(pair.Value, out damaged);
-                damagedSectorsByFile[pair.Value] = damaged + 1;
+                damagedSectorsByFile.TryGetValue(pair.Value.Name, out damaged);
+                damagedSectorsByFile[pair.Value.Name] = damaged + 1;
             }
         }
 
@@ -300,8 +382,11 @@ namespace VzEmulator.Debugger
                     files.Add(new DiskFile
                     {
                         Name = name,
+                        FileType = (char)type,
                         StartTrack = startTrack,
                         StartSector = data[at + 11],
+                        StartAddress = data[at + 12] | (data[at + 13] << 8),
+                        EndAddress = data[at + 14] | (data[at + 15] << 8),
                     });
                 }
             }
@@ -323,10 +408,18 @@ namespace VzEmulator.Debugger
                 int key = track * SectorsPerTrack + slot;
                 if (!visited.Add(key))
                     break;
-                fileOfSector[key] = file.Name;
                 file.SectorCount++;
-
                 var data = ReadSectorData(track, slot);
+                var link = new SectorLinkInfo
+                {
+                    Name = file.Name,
+                    FileType = file.FileType,
+                    ChainIndex = file.SectorCount - 1,
+                    LoadAddress = file.StartAddress + (file.SectorCount - 1) * 126,
+                    NextTrack = data[126],
+                    NextSector = data[127],
+                };
+                sectorLinks[key] = link;
                 int nextTrack = data[126];
                 int nextSector = data[127];
                 if (nextTrack == 0 && nextSector == 0)
@@ -368,7 +461,7 @@ namespace VzEmulator.Debugger
 
         //Eight characters of CP/M-DOS name, or null when the field is not one: empty, or
         //holding a byte no directory name would. Trailing spaces are dropped.
-        private static string ReadDosName(byte[] data, int offset)
+        internal static string ReadDosName(byte[] data, int offset)
         {
             var chars = new char[8];
             int length = 0;

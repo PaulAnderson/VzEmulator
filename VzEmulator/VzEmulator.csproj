@@ -87,6 +87,7 @@
     <Compile Include="AddressRange.cs" />
     <Compile Include="DiskImageImport.cs" />
     <Compile Include="FolderDiskBuilder.cs" />
+    <Compile Include="VzBasicDetokenizer.cs" />
     <Compile Include="frmFlatDiskImport.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -209,6 +210,10 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Debugger\Z80Disassembler.cs" />
+    <Compile Include="Debugger\SectorHoverCard.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\SectorActivityTracker.cs" />
     <Compile Include="Debugger\frmReferences.cs">
       <SubType>Form</SubType>
     </Compile>

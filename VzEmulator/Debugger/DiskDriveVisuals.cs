@@ -60,6 +60,37 @@ namespace VzEmulator.Debugger
             return HsvToRgb((index * 137.508f) % 360f, 0.55f, 0.80f);
         }
 
+        //The stops of the cumulative-heat ramp, cold to hot: deep navy through blue and
+        //red to amber, white at the hottest. A sector's place on the ramp says how much
+        //the drive has worn it.
+        private static readonly Color[] HeatStops =
+        {
+            Color.FromArgb(18, 22, 64),     // cold - untouched
+            Color.FromArgb(40, 80, 180),    // cool
+            Color.FromArgb(200, 50, 50),    // warm
+            Color.FromArgb(255, 170, 0),    // hot
+            Color.FromArgb(255, 245, 215),  // hottest
+        };
+
+        //The cumulative-heat colouring: t is 0..1 of the drive's whole activity so far,
+        //interpolated linearly between the stops.
+        public static Color HeatColour(double t)
+        {
+            if (t <= 0)
+                return HeatStops[0];
+            if (t >= 1)
+                return HeatStops[HeatStops.Length - 1];
+            var scaled = t * (HeatStops.Length - 1);
+            int at = (int)scaled;
+            float f = (float)(scaled - at);
+            Color a = HeatStops[at];
+            Color b = HeatStops[at + 1];
+            int r = (int)(a.R + (b.R - a.R) * f);
+            int g = (int)(a.G + (b.G - a.G) * f);
+            int blue = (int)(a.B + (b.B - a.B) * f);
+            return Color.FromArgb(r, g, blue);
+        }
+
         //Hue, saturation and value (0..360, 0..1, 0..1) as a colour, the conversion written
         //out rather than leaning on a library helper.
         private static Color HsvToRgb(float hue, float saturation, float value)

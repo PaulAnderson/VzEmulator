@@ -21,6 +21,13 @@ namespace VzEmulator.Debugger
         //The file hues with the data heat map laid over the top, so both pictures read
         //at once.
         FilesAndData,
+        //The drive's activity over the fill-state colours: a glow on a sector a fraction
+        //of a second after the drive has read it in cyan or written to it in amber,
+        //fading over a second and a half.
+        ActivityGlow,
+        //The drive's whole history over the fill-state colours: a heat ramp from cold
+        //navy to hot white, one wedge per sector at how much the drive has worn it.
+        CumulativeHeat,
     }
 
     //Whether a sector is drawn where the .dsk slot says it is, or where the capture's flux
@@ -38,6 +45,12 @@ namespace VzEmulator.Debugger
         PseudoAligned,
         //Each sector at the angle its IDAM was actually found at on the captured flux.
         OriginalPositions,
+        //The interleave's own spiral: every track's slots are turned by the interleave's
+        //step times the track number, so the sector a track holds at a given angle drifts
+        //track by track - the drift a formatter's interleaving writes onto the disk. Every
+        //.dsk media carry the same slots on every track, so this is the spiral the
+        //interleave implies, not positions recovered from flux.
+        PhysicalSkew,
     }
 
     //The whole disk as concentric rings, one per track, each ring divided into its sectors
@@ -75,6 +88,9 @@ namespace VzEmulator.Debugger
         private RingColourMode colourMode = RingColourMode.DataDensity;
         private RingAlignmentMode alignmentMode = RingAlignmentMode.Aligned;
         private string highlightedFile;
+        //The sector the pointer last settled on, -1 when it is over nothing.
+        private int hoverTrack = -1;
+        private int hoverSlot = -1;
 
         //The cached picture of the platter and what it was drawn from.
         private Bitmap mapBitmap;
@@ -87,7 +103,6 @@ namespace VzEmulator.Debugger
         private readonly Pen[] dataLevelPens = new Pen[DataLevelSteps];
         private Color[] dataLevelColours = new Color[DataLevelSteps];
 
-        private readonly ToolTip hoverTip = new ToolTip();
         private readonly Font smallFont;
 
         public TrackRingsView()
@@ -155,6 +170,17 @@ namespace VzEmulator.Debugger
         //watcher turns that into a window onto the sector's own bytes.
         public event EventHandler<SectorClickEventArgs> SectorClicked;
 
+        //Raised when the pointer settles on a sector, naming the track and slot - but only
+        //when the pair changes, so the watcher can show a card per resting place without
+        //rebuilding it on every mouse pixel. Leaving a sector for the blank between wedges
+        //raises SectorHoverLeft; so does leaving the control.
+        public event EventHandler<SectorClickEventArgs> SectorHoverChanged;
+        public event EventHandler SectorHoverLeft;
+
+        //Raised when the right button lands on a sector - the watcher's window onto the
+        //sector's bytes rather than the left button's.
+        public event EventHandler<SectorClickEventArgs> SectorRightClicked;
+
         public RingColourMode ColourMode
         {
             get { return colourMode; }
@@ -174,6 +200,18 @@ namespace VzEmulator.Debugger
         {
             get { return highlightedFile; }
             set { if (highlightedFile != value) { highlightedFile = value; Invalidate(); } }
+        }
+
+        //The drive's read and write history, for the two activity colour modes. The rings
+        //read it live rather than baking it into the cached map - it changes every access
+        //and the map is expensive - and it is never painted into the map's bitmap, only
+        //drawn over it each frame.
+        private SectorActivityTracker activity;
+
+        public SectorActivityTracker Activity
+        {
+            get { return activity; }
+            set { activity = value; Invalidate(); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -205,13 +243,38 @@ namespace VzEmulator.Debugger
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            UpdateHoverTip(e.Location);
+            int track, slot;
+            if (!TryHitSector(e.Location, out track, out slot))
+            {
+                IfHoveringRaiseLeft();
+                return;
+            }
+            if (track == hoverTrack && slot == hoverSlot)
+                return;    // the same sector: the card stands as it is
+            hoverTrack = track;
+            hoverSlot = slot;
+            var changed = SectorHoverChanged;
+            if (changed != null)
+                changed(this, new SectorClickEventArgs(track, slot));
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            hoverTip.RemoveAll();
+            IfHoveringRaiseLeft();
             base.OnMouseLeave(e);
+        }
+
+        //The pointer has left the sector it was showing (or the control): the watcher
+        //takes its card back, unless another card is pinned.
+        private void IfHoveringRaiseLeft()
+        {
+            if (hoverTrack < 0)
+                return;
+            hoverTrack = -1;
+            hoverSlot = -1;
+            var left = SectorHoverLeft;
+            if (left != null)
+                left(this, EventArgs.Empty);
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
@@ -220,9 +283,17 @@ namespace VzEmulator.Debugger
             int track, slot;
             if (!TryHitSector(e.Location, out track, out slot))
                 return;
+            var args = new SectorClickEventArgs(track, slot);
+            if (e.Button == MouseButtons.Right)
+            {
+                var rightClicked = SectorRightClicked;
+                if (rightClicked != null)
+                    rightClicked(this, args);
+                return;
+            }
             var handler = SectorClicked;
             if (handler != null)
-                handler(this, new SectorClickEventArgs(track, slot));
+                handler(this, args);
         }
 
         protected override void Dispose(bool disposing)
@@ -230,7 +301,6 @@ namespace VzEmulator.Debugger
             if (disposing)
             {
                 if (mapBitmap != null) mapBitmap.Dispose();
-                hoverTip.Dispose();
                 smallFont.Dispose();
                 foreach (var pen in dataLevelPens) pen.Dispose();
             }
@@ -306,20 +376,32 @@ namespace VzEmulator.Debugger
         }
 
         //The resting angle of every slot, per track: slot times the span in the aligned
-        //mode, the angle each sector's IDAM was found at on the captured flux in the
-        //original-positions mode, or the capture's sectors spread evenly into the arc its
-        //own gap leaves in the pseudo-aligned mode - falling back to aligned wherever the
-        //capture has nothing to say.
+        //mode, the interleave's spiral turned track by track in the physical-skew mode, the
+        //angle each sector's IDAM was found at on the captured flux in the original-positions
+        //mode, or the capture's sectors spread evenly into the arc its own gap leaves in the
+        //pseudo-aligned mode - falling back to aligned wherever the capture has nothing to
+        //say.
         private void BuildLayouts(FluxDisk flux)
         {
             trackLayouts.Clear();
+            //The spiral's step, worked out once: how many slots one track's wedge turn on
+            //the next.
+            int skewSteps = alignmentMode == RingAlignmentMode.PhysicalSkew ? SkewSteps() : 0;
             for (int track = 0; track < scanner.TrackCount; track++)
             {
                 var layout = new TrackLayout(scanner.SectorsPerTrack);
                 for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
                     layout.Starts[slot] = slot * SectorSpan;
 
-                if (flux != null
+                if (alignmentMode == RingAlignmentMode.PhysicalSkew)
+                {
+                    //Track 0 keeps its slots where they are and every inner track's slots
+                    //have moved on by one skew step - the interleave's own turn, accumulated
+                    //track by track into the spiral a formatted disk actually carries.
+                    for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
+                        layout.Starts[slot] = TurnedToNorth((slot + track * skewSteps) * SectorSpan);
+                }
+                else if (flux != null
                     & (alignmentMode == RingAlignmentMode.OriginalPositions | alignmentMode == RingAlignmentMode.PseudoAligned))
                 {
                     var offsets = flux.SectorIdamOffsets(track);
@@ -614,6 +696,22 @@ namespace VzEmulator.Debugger
         //density legend.
         private void DrawOverlays(Graphics g, Geometry geometry)
         {
+            //The drive's activity over the wedges, under the same turn as the platter -
+            //a glow that follows the last read or write as it fades, or the cumulative
+            //heat of everything the drive has ever done to the sector. Read live from the
+            //clock each frame; never baked into the cached map, which changes only when
+            //the medium or a write does.
+            if ((colourMode == RingColourMode.ActivityGlow | colourMode == RingColourMode.CumulativeHeat)
+                && activity != null)
+            {
+                var state = g.Save();
+                g.TranslateTransform(geometry.CentreX, geometry.CentreY);
+                if (spinning)
+                    g.RotateTransform((float)rotationDegrees);
+                DrawActivity(g, geometry);
+                g.Restore(state);
+            }
+
             //The inner disk beyond the last track: the hub's disc, reaching in to where the
             //rings end, and the index hole in it carried round by the disk's own turning,
             //the way the hole on a real disk is.
@@ -714,6 +812,97 @@ namespace VzEmulator.Debugger
                     g.DrawString("FF", smallFont, brush, bar.Right - 14, bar.Y + bar.Height + 1);
                 }
             }
+
+            //The cumulative-heat legend: the ramp itself, with its cold and hot ends named.
+            if (colourMode == RingColourMode.CumulativeHeat)
+            {
+                var bar = new Rectangle(10, ClientSize.Height - 26, 110, 10);
+                using (var brush = new LinearGradientBrush(bar, DiskVisuals.HeatColour(0), DiskVisuals.HeatColour(1),
+                    LinearGradientMode.Horizontal))
+                    g.FillRectangle(brush, bar);
+                using (var pen = new Pen(Color.FromArgb(120, 120, 125)))
+                    g.DrawRectangle(pen, bar);
+                using (var brush = new SolidBrush(Color.FromArgb(90, 90, 95)))
+                {
+                    g.DrawString("cold", smallFont, brush, bar.X, bar.Y + bar.Height + 1);
+                    g.DrawString("hot", smallFont, brush, bar.Right - 14, bar.Y + bar.Height + 1);
+                }
+            }
+            else if (colourMode == RingColourMode.ActivityGlow)
+            {
+                //The two swatches the glow is made of: cyan for a read, amber for a write.
+                using (var brush = new SolidBrush(Color.FromArgb(190, 0, 190, 255)))
+                    g.FillRectangle(brush, 10, ClientSize.Height - 26, 12, 10);
+                using (var brush = new SolidBrush(Color.FromArgb(190, 255, 170, 0)))
+                    g.FillRectangle(brush, 26, ClientSize.Height - 26, 12, 10);
+                using (var brush = new SolidBrush(Color.FromArgb(90, 90, 95)))
+                {
+                    g.DrawString("read", smallFont, brush, 42, ClientSize.Height - 26);
+                    g.DrawString("write", smallFont, brush, 76, ClientSize.Height - 26);
+                }
+            }
+        }
+
+        //The activity overlay, drawn in platter coordinates - the caller has turned the
+        //graphics about the hub for the disk's own rotation. Every sector's wedge gets
+        //its glow or its heat; a sector with neither is left as it is.
+        private void DrawActivity(Graphics g, Geometry geometry)
+        {
+            int now = Environment.TickCount;
+            float halfBand = Math.Max(1f, geometry.Thickness / 2f - 1f);
+            for (int track = 0; track < scanner.TrackCount; track++)
+            {
+                TrackLayout layout;
+                if (!trackLayouts.TryGetValue(track, out layout))
+                    continue;
+                float midRadius = MidRadiusOf(geometry, track);
+                float inner = midRadius - halfBand;
+                float outer = midRadius + halfBand;
+                if (inner <= 0.5f)
+                    continue;
+                for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
+                {
+                    float start = layout.Starts[slot] - 90f + GapDegrees / 2;
+                    float sweep = SectorSpan - GapDegrees;
+                    if (colourMode == RingColourMode.ActivityGlow)
+                    {
+                        int readAlpha = activity.GlowAlpha(track, slot, now, false);
+                        int writeAlpha = activity.GlowAlpha(track, slot, now, true);
+                        if (readAlpha > 0)
+                            FillWedge(g, inner, outer, start, sweep, Color.FromArgb(readAlpha, 0, 190, 255));
+                        if (writeAlpha > 0)
+                            FillWedge(g, inner, outer, start, sweep, Color.FromArgb(writeAlpha, 255, 170, 0));
+                    }
+                    else
+                    {
+                        int heat = activity.HeatOf(track, slot);
+                        if (heat <= 0)
+                            continue;
+                        double level = activity.MaxHeat > 0 ? heat / (double)activity.MaxHeat : 0;
+                        var colour = DiskVisuals.HeatColour(level);
+                        //A little see-through, so the sector's own colour still reads
+                        //under the heat.
+                        FillWedge(g, inner, outer, start, sweep,
+                            Color.FromArgb((colour.A * 7) / 10, colour.R, colour.G, colour.B));
+                    }
+                }
+            }
+        }
+
+        //One wedge of a track's ring, filled: the outer arc, across to the inner arc and
+        //back, shut - the same band the map's own wedges are drawn in, angles as the map
+        //uses them (twelve o'clock is the top, round clockwise).
+        private static void FillWedge(Graphics g, float inner, float outer, float startAngle, float sweepAngle,
+            Color colour)
+        {
+            using (var path = new GraphicsPath())
+            {
+                path.AddArc(-outer, -outer, outer * 2f, outer * 2f, startAngle, sweepAngle);
+                path.AddArc(-inner, -inner, inner * 2f, inner * 2f, startAngle + sweepAngle, -sweepAngle);
+                path.CloseFigure();
+                using (var brush = new SolidBrush(colour))
+                    g.FillPath(brush, path);
+            }
         }
 
         //The track number in the hub: the whole track the head is on, or the fractional
@@ -750,6 +939,31 @@ namespace VzEmulator.Debugger
                 return disk.SectorOfSlot(slot);
             var order = Disk.KnownSectorOrder(scanner.SectorsPerTrack);
             return order[slot % order.Length];
+        }
+
+        //How many slots one track's wedges turn on the next in the physical-skew mode: the
+        //slots between logical sector 0 and logical sector 1. The stock sixteen-slot
+        //interleave puts them three slots apart, so each track spirals by three - sixty-seven
+        //and a half degrees - and the disk's sectors read as the spiral they were written as.
+        //One is used when the medium has no interleave to say, or when its sectors are laid
+        //straight round: a step of one is no spiral, but every slot still sits where its own
+        //track put it.
+        private int SkewSteps()
+        {
+            int sectorZeroAt = 0;
+            int sectorOneAt = -1;
+            for (int slot = 0; slot < scanner.SectorsPerTrack; slot++)
+            {
+                int sector = SectorOfSlot(slot);
+                if (sector == 0)
+                    sectorZeroAt = slot;
+                else if (sector == 1 && sectorOneAt < 0)
+                    sectorOneAt = slot;
+            }
+            if (sectorOneAt < 0)
+                return 1;
+            int steps = (sectorOneAt - sectorZeroAt + scanner.SectorsPerTrack) % scanner.SectorsPerTrack;
+            return steps == 0 ? 1 : steps;
         }
 
         //Which sector the pointer is over, if any: the track under its distance from the
@@ -798,27 +1012,6 @@ namespace VzEmulator.Debugger
                 }
             }
             return true;
-        }
-
-        //What the pointer is over: the sector TryHitSector names, and what the scanner
-        //knows about the pair.
-        private void UpdateHoverTip(Point location)
-        {
-            int track, slot;
-            if (!TryHitSector(location, out track, out slot))
-            {
-                hoverTip.RemoveAll();
-                return;
-            }
-
-            var state = scanner.StateOf(track, slot);
-            var text = new System.Text.StringBuilder("T" + track + " S" + SectorOfSlot(slot) + " - " + state);
-            string file = scanner.FileOf(track, slot);
-            if (file != null)
-                text.Append(" - ").Append(file);
-            else if (state == SectorFillState.Written & (colourMode == RingColourMode.Files | colourMode == RingColourMode.FilesAndData))
-                text.Append(" - no file claims this data");
-            hoverTip.Show(text.ToString(), this, location.X + 14, location.Y + 14);
         }
 
         //The platter's geometry: centre, outer and inner radii, and one track's thickness.
