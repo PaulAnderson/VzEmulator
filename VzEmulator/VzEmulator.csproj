@@ -85,7 +85,11 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
+    <Compile Include="DiskImageImport.cs" />
     <Compile Include="FolderDiskBuilder.cs" />
+    <Compile Include="frmFlatDiskImport.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="VzExtractor.cs" />
     <Compile Include="Controls\OverlayPanel.cs">
       <SubType>Component</SubType>
@@ -238,6 +242,9 @@
     <Compile Include="VzFile.cs" />
     <Compile Include="FileIO.cs" />
     <Compile Include="Screen\TextModeRenderer.cs" />
+    <Content Include="Roms\VZ300_PaulDos.rom">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <None Include="UI Images\OpenVzFile.png" />
     <None Include="UI Images\SaveBasicProgram.png" />
     <None Include="UI Images\exit.png" />

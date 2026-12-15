@@ -286,8 +286,7 @@ namespace VzEmulator.Peripherals
 
         public void LoadDiskImage(string fileName)
         {
-            LoadDiskImage(File.ReadAllBytes(fileName));
-            this.fileName = fileName;
+            LoadDiskImage(File.ReadAllBytes(fileName), fileName);
         }
         //Reshape this disk to a geometry and drop its contents. The stock buffer is the
         //stock size, so copying a longer medium - more tracks, more sectors - into a disk
@@ -304,11 +303,12 @@ namespace VzEmulator.Peripherals
             sectorOrder = null;
         }
 
-        public void LoadDiskImage(byte[] fileContents)
+        public void LoadDiskImage(byte[] fileContents, string imageFileName = null)
         {
-            //An image that did not come from a file - a synthesised folder disk, say - has
-            //no name to report, so any previous one is dropped.
-            fileName = null;
+            //An image with no name of its own - a synthesised folder disk, or bytes handed
+            //over without a file behind them - reports none, and any previous name is
+            //dropped with it.
+            fileName = imageFileName;
             if (fileContents.Length>Size)
             {
                 //An image larger than the stock geometry - more sectors per track, more

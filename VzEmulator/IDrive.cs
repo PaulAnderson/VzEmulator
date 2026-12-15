@@ -11,6 +11,10 @@ namespace VzEmulator
         IMemoryAccessor Disk1 { get; }
         void LoadDiskImage(string fileName);
         void LoadDiskImage(byte[] contents);
+        //Bytes plus the name the image should report, for an image the caller built or
+        //repaired from bytes it read - the drive reports the name even though no file
+        //holds the mounted contents.
+        void LoadDiskImage(byte[] contents, string fileName);
         void LoadFluxImage(ScpImage image);
         void SaveDiskImage(string fileName, bool reFormat = false);
         void AttachDriveWatcher(IDriveWatcher watcher);

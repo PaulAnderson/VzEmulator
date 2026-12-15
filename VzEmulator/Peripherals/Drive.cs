@@ -500,6 +500,17 @@ namespace VzEmulator.Peripherals
                 ImageFileName = diskContent[activeDrive].ImageFileName
             });
         }
+        public void LoadDiskImage(byte[] contents, string fileName)
+        {
+            diskContent[activeDrive].LoadDiskImage(contents, fileName);
+            lastReadSlot = -1;
+            OnDriveStatusChangeEvent(new DriveStatusChange
+            {
+                ChangeType = DriveStatusChangeType.MediaChanged,
+                DriveNumber = activeDrive,
+                ImageFileName = diskContent[activeDrive].ImageFileName
+            });
+        }
 
         public void LoadFluxImage(ScpImage image)
         {

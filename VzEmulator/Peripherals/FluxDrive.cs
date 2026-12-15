@@ -446,6 +446,11 @@ namespace VzEmulator.Peripherals
             //the presenter swaps in the sector drive before mounting.
             throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
         }
+        public void LoadDiskImage(byte[] contents, string fileName)
+        {
+            //The same, whatever name comes with the bytes.
+            throw new Exception($"Cannot mount a sector-level disk image on a flux drive.");
+        }
 
         public void SaveDiskImage(string fileName, bool reFormat = false)
         {

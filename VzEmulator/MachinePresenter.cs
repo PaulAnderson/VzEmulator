@@ -271,10 +271,59 @@ namespace VzEmulator
         public void LoadDiskImage(string fileName)
         {
             var fileContents = File.ReadAllBytes(fileName);
-            //The drive itself mounts the file, so the name it reports and the media-changed
-            //event it raises come from one path whatever kind of image this is.
-            _machine.UseFluxDrives(ScpImage.IsScpFormat(fileContents));
-            _machine.Drive.LoadDiskImage(fileName);
+            //A flux capture is mounted from the file itself, so the name it reports and the
+            //media-changed event it raises come from one path. A disk image that needed
+            //inspecting or repairing is mounted from the bytes the import produced, named
+            //after the file it came from.
+            if (ScpImage.IsScpFormat(fileContents))
+            {
+                _machine.UseFluxDrives(true);
+                _machine.Drive.LoadDiskImage(fileName);
+                return;
+            }
+
+            fileContents = InspectSectorImage(fileName, fileContents);
+            if (fileContents == null)
+                return; //the user called the import off
+
+            _machine.UseFluxDrives(false);
+            _machine.Drive.LoadDiskImage(fileContents, fileName);
+        }
+
+        //What a disk image import checks and offers before mounting: the CR damage a
+        //text-mode transfer leaves, with a repair the user can accept, and the flat
+        //sector-data image, whose assumed sector order the user confirms on a dialog.
+        //Returns the bytes to mount, or null when the user cancelled.
+        private byte[] InspectSectorImage(string fileName, byte[] fileContents)
+        {
+            var insertedCrs = DiskImageImport.DetectCrlfInsertions(fileContents);
+            if (insertedCrs.HasValue)
+            {
+                var answer = MessageBox.Show(
+                    string.Format("{0} contains {1} stray CR (0x0D) bytes, each sitting immediately before an LF (0x0A) byte. The image appears to have been copied in text mode, which corrupts every sector header that contains a 0x0A byte.\n\nAuto-repair the image by removing the inserted CRs and rebuilding it as a standard disk image?",
+                        Path.GetFileName(fileName), insertedCrs.Value),
+                    "Disk image damage found", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (answer == DialogResult.Yes)
+                {
+                    var repaired = DiskImageImport.RepairCrlfImage(fileContents);
+                    if (repaired == null)
+                        MessageBox.Show("The image could not be repaired - its sectors did not parse cleanly after the inserted CRs were removed. It will be mounted as it stands.",
+                            "Repair failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    else
+                        fileContents = repaired;
+                }
+            }
+
+            if (DiskImageImport.IsFlatSectorImage(fileContents))
+            {
+                using (var dialog = new frmFlatDiskImport(fileContents, Path.GetFileName(fileName)))
+                {
+                    if (dialog.ShowDialog() != DialogResult.OK)
+                        return null;
+                    fileContents = dialog.BuildSlotImage();
+                }
+            }
+            return fileContents;
         }
 
         //F10: mount a folder of .vz files as a CP-M-DOS disk. The folder is synthesised
