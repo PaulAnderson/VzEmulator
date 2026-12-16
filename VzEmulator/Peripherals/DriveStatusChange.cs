@@ -26,6 +26,10 @@ namespace VzEmulator.Peripherals
         public byte[] bytesRead { get; set; }
         public int DataLocation { get; set; }
         public string ImageFileName { get; set; }
+        //Whether per-sector persistence is armed for the drive that just wrote - its
+        //completed sector writes are finding their way back to a file by themselves.
+        //Flux drives never arm it: their medium persists only via an explicit save.
+        public bool AutosaveArmed { get; set; }
         //True when the read or write happened with the head positioned between two
         //tracks rather than over one.
         public bool HeadBetweenTracks { get; set; }
