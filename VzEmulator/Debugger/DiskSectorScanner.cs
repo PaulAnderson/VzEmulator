@@ -22,9 +22,11 @@ namespace VzEmulator.Debugger
     //One file claimed by the CP/M-DOS directory: its name and where it starts. SectorCount
     //is filled in by walking the chain pointers, so a file whose chain is broken or loops
     //still reports the sectors that were reachable. FileType is the record's first byte -
-    //'T' for a BASIC file, 'B' for a binary, 'D' for data - and the load addresses are the
-    //directory record's start and end words: the low and high ends of the address range
-    //the file occupies in memory as it loads.
+    //'T' for a BASIC file, 'B' for a binary, 'D' for data, 'S' for a subdirectory - and the
+    //load addresses are the directory record's start and end words: the low and high ends
+    //of the address range the file occupies in memory as it loads. An 'S' file's chain is
+    //not file data but directory records of the same shape as the root's, read and expanded
+    //the way the root directory is.
     public class DiskFile
     {
         public string Name;
@@ -116,6 +118,10 @@ namespace VzEmulator.Debugger
         //How many of each file's claimed sectors fail to verify, filled in with the chain
         //walks. A file the directory chains through never appears; the rest hold a count.
         private readonly Dictionary<string, int> damagedSectorsByFile = new Dictionary<string, int>();
+        //The circular references the directory scan found: a subdirectory whose records
+        //point back into a directory it is itself inside. Each entry names the subdirectory;
+        //the viewer shows them rather than pretending the tree is sound.
+        private readonly List<string> directoryLoops = new List<string>();
         private bool[] allocatedSector;
 
         //Starts on the stock geometry, so the arrays are sized and ready even before the
@@ -205,6 +211,10 @@ namespace VzEmulator.Debugger
         //The files the directory claims, in directory order. Empty when the medium holds
         //no CP/M-DOS directory - a blank or unrecognised image.
         public IList<DiskFile> Files { get { return files; } }
+
+        //The circular directory references the scan found, one description each: a
+        //subdirectory whose records point back into a directory it is itself inside.
+        public IList<string> DirectoryLoops { get { return directoryLoops; } }
 
         //The name of the file the directory chains through this sector, null when no file
         //claims it.
@@ -323,19 +333,22 @@ namespace VzEmulator.Debugger
         }
 
         //Reads the CP/M-DOS file system off the medium: the directory records of track 0,
-        //the chain each record points into, and the allocation bitmap. A medium without a
-        //recognisable directory simply ends up with no files claimed, which is how the ring
-        //view tells a formatted-but-fileless disk from one holding files.
+        //the chain each record points into, the subdirectories those records open, and the
+        //allocation bitmap. A medium without a recognisable directory simply ends up with
+        //no files claimed, which is how the ring view tells a formatted-but-fileless disk
+        //from one holding files.
         private void ParseFileSystem()
         {
             files.Clear();
             sectorLinks.Clear();
             damagedSectorsByFile.Clear();
+            directoryLoops.Clear();
             Array.Clear(allocatedSector, 0, allocatedSector.Length);
 
             ParseDirectoryRecords();
             foreach (var file in files)
                 WalkFileChain(file);
+            ExpandSubdirectories();
             CountDamagedSectors();
             ParseBitmap();
         }
@@ -357,39 +370,132 @@ namespace VzEmulator.Debugger
             }
         }
 
+        //The root directory of track 0: its sectors read one by one until the directory's
+        //zero record says it is over.
         private void ParseDirectoryRecords()
         {
             for (int sector = DirectoryFirstSector; sector <= DirectoryLastSector; sector++)
             {
                 var data = ReadSectorData(0, SlotForSector(sector));
-                for (int record = 0; record < DirectoryRecordsPerSector; record++)
-                {
-                    int at = record * DirectoryRecordLength;
-                    byte type = data[at];
-                    if (type == 0x00)
-                        return;                     // end of directory
-                    if (type == 0x01)
-                        continue;                    // a slot the disk filled has skipped
-                    if (type != 0x54 && type != 0x42 && type != 0x44)
-                        continue;                    // not a record this reader knows
-
-                    string name = ReadDosName(data, at + 2);
-                    if (name == null)
-                        continue;
-                    int startTrack = data[at + 10];
-                    if (startTrack >= TrackCount)
-                        continue;
-                    files.Add(new DiskFile
-                    {
-                        Name = name,
-                        FileType = (char)type,
-                        StartTrack = startTrack,
-                        StartSector = data[at + 11],
-                        StartAddress = data[at + 12] | (data[at + 13] << 8),
-                        EndAddress = data[at + 14] | (data[at + 15] << 8),
-                    });
-                }
+                var claimed = new List<DiskFile>();
+                bool continues = ParseDirectorySector(data, claimed);
+                files.AddRange(claimed);
+                if (!continues)
+                    return;                         // end of directory
             }
+        }
+
+        //One sector's eight sixteen-byte records claimed into a directory's file list, the
+        //rule the root and every subdirectory is read by: the type byte picks the file, the
+        //name and its positions are read the same way wherever they sit, and a zero type
+        //ends the directory. False when it does, so the caller stops reading rather than
+        //carrying on past the end.
+        private bool ParseDirectorySector(byte[] data, List<DiskFile> claimed)
+        {
+            for (int record = 0; record < DirectoryRecordsPerSector; record++)
+            {
+                int at = record * DirectoryRecordLength;
+                byte type = data[at];
+                if (type == 0x00)
+                    return false;                   // end of directory
+                if (type == 0x01)
+                    continue;                        // a slot the disk filled has skipped
+                if (type != 0x54 && type != 0x42 && type != 0x44 && type != 0x53)
+                    continue;                        // not a record this reader knows
+
+                string name = ReadDosName(data, at + 2);
+                if (name == null)
+                    continue;
+                int startTrack = data[at + 10];
+                if (startTrack >= TrackCount)
+                    continue;
+                claimed.Add(new DiskFile
+                {
+                    Name = name,
+                    FileType = (char)type,
+                    StartTrack = startTrack,
+                    StartSector = data[at + 11],
+                    StartAddress = data[at + 12] | (data[at + 13] << 8),
+                    EndAddress = data[at + 14] | (data[at + 15] << 8),
+                });
+            }
+            return true;
+        }
+
+        //The subdirectories the directory claims, opened from the root down: each 'S' file's
+        //chain is a directory of records in the root's own shape, so its sectors are parsed
+        //just like the root's, the files they claim walked, and the subdirectories among
+        //them opened in turn. A subdirectory whose records point back into a directory it
+        //is itself inside is a loop rather than a tree - the alert a broken disk owes - and
+        //is recorded rather than followed.
+        private void ExpandSubdirectories()
+        {
+            //A snapshot: expansion adds to the file list, and the list must not move
+            //underneath the walk that began it.
+            var roots = new List<DiskFile>(files);
+            var path = new HashSet<int>();
+            var expanded = new HashSet<int>();
+            foreach (var file in roots)
+            {
+                if (file.FileType == 0x53)
+                    ExpandSubdirectory(file, path, expanded);
+            }
+        }
+
+        //One subdirectory opened: its chain parsed into records, its files claimed, and the
+        //subdirectories among them opened with the ancestry so far, so a record pointing
+        //back into it is seen as the loop it is. A subdirectory already opened through
+        //another branch of the tree is simply already done.
+        private void ExpandSubdirectory(DiskFile subdir, HashSet<int> path, HashSet<int> expanded)
+        {
+            int startKey = subdir.StartTrack * SectorsPerTrack + SlotForSector(subdir.StartSector);
+            if (path.Contains(startKey))
+            {
+                directoryLoops.Add(subdir.Name + " points back into a directory it is inside");
+                return;
+            }
+            if (!expanded.Add(startKey))
+                return;
+            path.Add(startKey);
+            var contained = ParseDirectoryChain(subdir);
+            path.Remove(startKey);
+            foreach (var entry in contained)
+                WalkFileChain(entry);
+            foreach (var entry in contained)
+            {
+                if (entry.FileType == 0x53)
+                    ExpandSubdirectory(entry, path, expanded);
+            }
+        }
+
+        //One subdirectory's chain read as directory records: each sector holds eight records
+        //in the root's own shape, and the chain runs to its zero link or to the directory's
+        //zero record, whichever comes first. The records it claims come back for the caller
+        //to walk and, when they are subdirectories, open.
+        private List<DiskFile> ParseDirectoryChain(DiskFile subdir)
+        {
+            var claimed = new List<DiskFile>();
+            var visited = new HashSet<int>();
+            int track = subdir.StartTrack;
+            int sector = subdir.StartSector;
+            for (int step = 0; step < TrackCount * SectorsPerTrack; step++)
+            {
+                if (track >= TrackCount || sector < 0 || sector >= SectorsPerTrack)
+                    break;
+                int slot = SlotForSector(sector);
+                int key = track * SectorsPerTrack + slot;
+                if (!visited.Add(key))
+                    break;                          // the chain loops: it has said all it will
+                var data = ReadSectorData(track, slot);
+                if (!ParseDirectorySector(data, claimed))
+                    break;                          // the directory's zero record ends it
+                if (data[126] == 0 && data[127] == 0)
+                    break;
+                track = data[126];
+                sector = data[127];
+            }
+            files.AddRange(claimed);
+            return claimed;
         }
 
         //Follows a file's chain pointers from its directory position, claiming each sector

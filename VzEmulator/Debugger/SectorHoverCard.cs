@@ -422,8 +422,8 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //'T', 'B' and 'D' by their record's first byte; anything else reads as an unknown
-        //file type rather than a crash.
+        //'T', 'B', 'D' and 'S' by their record's first byte; anything else reads as an
+        //unknown file type rather than a crash.
         private static string TypeNameOf(char fileType)
         {
             switch (fileType)
@@ -431,6 +431,7 @@ namespace VzEmulator.Debugger
                 case 'T': return "Basic";
                 case 'B': return "Binary";
                 case 'D': return "Data";
+                case 'S': return "Subdirectory";
                 default: return "file";
             }
         }
@@ -453,8 +454,8 @@ namespace VzEmulator.Debugger
         }
 
         //The interpretation of a sector a file claims: the file's kind picks the reading -
-        //BASIC in words, binary as Z80, data as text - and the chain's own state says how
-        //much of it can be trusted.
+        //BASIC in words, binary as Z80, data as text, a subdirectory as the directory
+        //listing it is - and the chain's own state says how much of it can be trusted.
         private void AddFilePane(List<CardLine> lines, int track, int slot, SectorLinkInfo link, byte[] data)
         {
             switch (link.FileType)
@@ -464,6 +465,9 @@ namespace VzEmulator.Debugger
                     break;
                 case 'D':
                     AddTextPane(lines, data);
+                    break;
+                case 'S':
+                    AddSubdirectoryPane(lines, data);
                     break;
                 default:
                     //Binary, and anything whose type byte is neither of the two: a
@@ -637,28 +641,63 @@ namespace VzEmulator.Debugger
         //the caller should read it as any other sector.
         private bool TryAddDirectoryPane(List<CardLine> lines, byte[] data)
         {
-            const int recordLength = 16;
-            const int recordsPerSector = 8;
-            bool any = false;
             var rows = new List<CardLine>();
-            for (int record = 0; record < recordsPerSector; record++)
+            int found = AddDirectoryRows(rows, data);
+            if (found == 0)
+                return false;
+            lines.Add(Note("directory records:"));
+            lines.AddRange(rows);
+            AddLoopAlerts(lines);
+            return true;
+        }
+
+        //A subdirectory's sector as the directory listing it is: the same table the root
+        //directory's sectors draw, read from this sector's own records. A subdirectory's
+        //sectors are all directory sectors - the chain simply carries on into the next one -
+        //so there is no wrong turn to warn of and no resync to speak of: the records are
+        //fixed-size and each sector's stand on their own.
+        private void AddSubdirectoryPane(List<CardLine> lines, byte[] data)
+        {
+            var rows = new List<CardLine>();
+            int found = AddDirectoryRows(rows, data);
+            if (found == 0)
+            {
+                lines.Add(Note("(no directory records in this sector)"));
+                return;
+            }
+            lines.Add(Note("directory records:"));
+            lines.AddRange(rows);
+            AddLoopAlerts(lines);
+        }
+
+        //A directory sector's eight 16-byte records as table rows: the file type, its name,
+        //where it starts and ends in memory and on the disk, and its size. How many rows
+        //hold a file - zero says the sector holds no directory records at all. The type
+        //reads as the letter the record's own byte holds when that byte is a letter, with
+        //the colon the record keeps after it; a code that is neither a letter, the skip,
+        //nor the end reads as the number it is.
+        private int AddDirectoryRows(List<CardLine> rows, byte[] data)
+        {
+            const int recordLength = 16;
+            int found = 0;
+            for (int record = 0; record < 8; record++)
             {
                 int at = record * recordLength;
                 byte type = data[at];
                 if (type >= 0x80)
                     break;    // not a directory record: the sector is not the directory's
                 string name = DiskSectorScanner.ReadDosName(data, at + 2);
-                if (type == 'T' || type == 'B' || type == 'D')
+                if (type >= 'A' && type <= 'Z')
                 {
-                    any = true;
+                    found++;
                     int startTrack = data[at + 10];
                     int startSector = data[at + 11];
                     int startAddress = data[at + 12] | (data[at + 13] << 8);
                     int endAddress = data[at + 14] | (data[at + 15] << 8);
                     rows.Add(new CardLine
                     {
-                        Text = string.Format("{0}    {1,-10} T{2,2} S{3,2}  ${4:X4}-${5:X4}  ({6})",
-                            type, name, startTrack, startSector, startAddress, endAddress,
+                        Text = string.Format("{0}:    {1,-10} T{2,2} S{3,2}  ${4:X4}-${5:X4}  ({6})",
+                            (char)type, name, startTrack, startSector, startAddress, endAddress,
                             endAddress - startAddress + 1),
                         HighlightStart = -1, HighlightLength = 0,
                     });
@@ -667,20 +706,39 @@ namespace VzEmulator.Debugger
                 {
                     rows.Add(Note("(skip record)"));
                 }
-                else
+                else if (type == 0x00)
                 {
                     //Zero is the directory's end and everything after it, unused: the
                     //first of them ends the table, the rest are slack.
-                    rows.Add(any ? Note("(unused)") : Note("(end of directory)"));
-                    if (!any)
+                    rows.Add(found > 0 ? Note("(unused)") : Note("(end of directory)"));
+                    if (found == 0)
                         break;
                 }
+                else
+                {
+                    //A code that is none of the three: shown for what it is rather than
+                    //folded into the slack.
+                    rows.Add(new CardLine { Text = "[" + type + "]", HighlightStart = -1, HighlightLength = 0 });
+                }
             }
-            if (!any)
-                return false;
-            lines.Add(Note("directory records:"));
-            lines.AddRange(rows);
-            return true;
+            return found;
+        }
+
+        //The scan's circular-reference warnings: a subdirectory whose records point back
+        //into a directory it is itself inside. They are the scanner's finding about the
+        //whole file system rather than about this sector, so they ride along on every
+        //directory pane as a red line each.
+        private void AddLoopAlerts(List<CardLine> lines)
+        {
+            foreach (var loop in scanner.DirectoryLoops)
+            {
+                lines.Add(new CardLine
+                {
+                    Text = "(directory loop: " + loop + ")",
+                    Colour = DiskVisuals.DamagedColour,
+                    HighlightStart = -1, HighlightLength = 0,
+                });
+            }
         }
 
         //A window onto a file's concatenated chain image, so the disassembler sees the
