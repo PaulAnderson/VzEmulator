@@ -264,6 +264,14 @@ namespace VzEmulator
         public void SaveDiskImage(string fileName, int driveNo = 1, bool reFormat = false)
         {
             _machine.Drive.SaveDiskImage(fileName, driveNo - 1, reFormat);
+            //A save hands the medium its autosave target, even when it arrived without
+            //one - the blank disk the machine boots with, for instance. From here the
+            //file just written takes every completed sector write, so files added later
+            //persist without another save being made. Autosave off means off: the menu
+            //toggle's answer is respected here too. A flux medium's EnableAutosave is
+            //the documented no-op, so a capture written out as a .dsk stays in memory.
+            if (EmulatorSettings.AutosaveDisks)
+                _machine.Drive.EnableAutosave(fileName, driveNo - 1);
         }
 
         //Arm or disarm per-sector autosave on both drives, wherever a mounted medium has a
