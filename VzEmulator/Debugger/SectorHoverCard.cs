@@ -36,20 +36,12 @@ namespace VzEmulator.Debugger
         private const int DisassemblyRowCap = 24;
         private const int BasicLineCap = 18;
 
-        //The chain link bytes' marking: the two bytes that say where the file continues,
-        //washed in pale amber so the eye finds them without reading the dump.
-        private static readonly Color LinkHighlightColour = Color.FromArgb(255, 255, 235, 150);
-
         private readonly bool pinned;
         private readonly DiskSectorScanner scanner;
         private readonly VzBasicDetokenizer detokenizer;
         private readonly Func<int, int> sectorOfSlot;
-        private readonly Font monoFont;
-        //The same face slanted: a RichTextBox has no per-range italic property, so a run set
-        //in italics is one with its font swapped, and the run after it is swapped back.
-        private readonly Font italicMonoFont;
 
-        private RichTextBox body;
+        private CardTextView body;
         private Panel titleStrip;
         private Label titleLabel;
 
@@ -61,19 +53,6 @@ namespace VzEmulator.Debugger
         private List<CardLine> cachedLines;
         private string cachedTitle;
 
-        //One rendered line of the card, with what colour it reads in and, within it, where
-        //if anywhere a run of characters is washed in the link highlight or set in italics -
-        //the Basic pane sets italics under each line's address of the next line's header.
-        private struct CardLine
-        {
-            public string Text;
-            public Color Colour;
-            public int HighlightStart;
-            public int HighlightLength;
-            public int ItalicStart;
-            public int ItalicLength;
-        }
-
         public SectorHoverCard(bool pinned, DiskSectorScanner scanner,
             VzBasicDetokenizer detokenizer, Func<int, int> sectorOfSlot)
         {
@@ -81,22 +60,15 @@ namespace VzEmulator.Debugger
             this.scanner = scanner;
             this.detokenizer = detokenizer;
             this.sectorOfSlot = sectorOfSlot;
-            monoFont = new Font("Consolas", pinned ? 9f : 8.25f);
-            italicMonoFont = new Font(monoFont, FontStyle.Italic);
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             BackColor = Color.White;
 
-            body = new RichTextBox
+            body = new CardTextView(pinned ? 9f : 8.25f)
             {
-                ReadOnly = true,
-                BorderStyle = BorderStyle.None,
-                Font = monoFont,
-                WordWrap = false,
                 ScrollBars = pinned ? RichTextBoxScrollBars.Both : RichTextBoxScrollBars.None,
-                BackColor = Color.White,
             };
             Controls.Add(body);
 
@@ -197,10 +169,11 @@ namespace VzEmulator.Debugger
         //up to the cap, cutting lines - and saying so - when it will not fit.
         private void SizeToContent()
         {
-            int lineHeight = monoFont.Height;
+            var font = body.MonoFont;
+            int lineHeight = font.Height;
             int widest = 0;
             foreach (var line in cachedLines)
-                widest = Math.Max(widest, TextRenderer.MeasureText(line.Text, monoFont).Width);
+                widest = Math.Max(widest, TextRenderer.MeasureText(line.Text, font).Width);
             int width = Math.Min(WidthCap, Math.Max(MinWidth, widest + Padding * 2));
 
             int titleHeight = pinned ? TitleStripHeight : 0;
@@ -230,47 +203,11 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //The cached lines into the body, one RichTextBox paragraph each, with each line's
-        //own colour laid over its text and the marked runs - the link bytes washed in the
-        //highlight, a Basic line's next-line address in italics - set over that. The caret
-        //is put back at the end before every append, so a mark's collapsed selection can
-        //never strand the next line's insertion point mid-text.
+        //The cached lines into the shared body control, which lays out each line's colour
+        //and marked runs exactly as the program listing's window does.
         private void RenderBody()
         {
-            body.Clear();
-            foreach (var line in cachedLines)
-            {
-                if (body.TextLength > 0)
-                {
-                    body.Select(body.TextLength, 0);
-                    body.AppendText("\r\n");
-                }
-                int start = body.TextLength;
-                body.Select(body.TextLength, 0);
-                body.AppendText(line.Text);
-                if (line.Colour != Color.Empty && line.Text.Length > 0)
-                {
-                    body.Select(start, line.Text.Length);
-                    body.SelectionColor = line.Colour;
-                }
-                if (line.HighlightLength > 0)
-                {
-                    body.Select(start + line.HighlightStart, line.HighlightLength);
-                    body.SelectionColor = LinkHighlightColour;
-                }
-                if (line.ItalicLength > 0)
-                {
-                    body.Select(start + line.ItalicStart, line.ItalicLength);
-                    body.SelectionFont = italicMonoFont;
-                }
-                //Plain again for the next line: the caret's formatting carries forward into
-                //what is appended after it, so a coloured note or an italic run must not be
-                //left standing there to bleed into the lines below.
-                body.Select(body.TextLength, 0);
-                body.SelectionColor = body.ForeColor;
-                body.SelectionFont = monoFont;
-            }
-            body.Select(0, 0);
+            body.SetLines(cachedLines);
         }
 
         //Beside the pointer and never under it: twenty pixels clear to the lower right,
@@ -313,15 +250,6 @@ namespace VzEmulator.Debugger
                 Close();
         }
 
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                monoFont.Dispose();
-                italicMonoFont.Dispose();
-            }
-            base.Dispose(disposing);
-        }
 
         //The whole card as lines: a header naming what the sector is, the hex dump, and the
         //interpretation of whatever holds it.
@@ -337,7 +265,7 @@ namespace VzEmulator.Debugger
             if (claimed)
             {
                 header.Append(" | ").Append(link.Name)
-                    .Append(" (").Append(TypeNameOf(link.FileType)).Append(")")
+                    .Append(" (").Append(link.TypeName).Append(")")
                     .Append(" | $").Append(link.LoadAddress.ToString("X4"));
                 header.Append(link.NextTrack == 0 && link.NextSector == 0
                     ? " | end of file"
@@ -422,20 +350,6 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //'T', 'B', 'D' and 'S' by their record's first byte; anything else reads as an
-        //unknown file type rather than a crash.
-        private static string TypeNameOf(char fileType)
-        {
-            switch (fileType)
-            {
-                case 'T': return "Basic";
-                case 'B': return "Binary";
-                case 'D': return "Data";
-                case 'S': return "Subdirectory";
-                default: return "file";
-            }
-        }
-
         //What a sector holds when no file claims it, in the header's own words.
         private static string DescriptionOf(SectorFillState state)
         {
@@ -478,52 +392,19 @@ namespace VzEmulator.Debugger
         }
 
         //A BASIC sector in the words the machine would have made of it, one line of the
-        //card per line of the file, laid out as the file lays its lines out in memory: the
-        //address of the next line's header in italics as hex (the machine never shows it,
-        //but seeing it says how the lines link), then the line's number in decimal, then
-        //its body in words. The listing runs only as far as the file's bytes in this sector
-        //go - the unused space after the last line is not a line - and says so when the
-        //last line carries on into the next sector. From the middle of a chain the fragment
-        //before the first whole line is not a line at all, so the detokeniser skips to the
-        //first break and the card says so.
+        //card per line of the file, laid out as the file lays its lines out in memory.
+        //The reading itself is BasicListing's - the same one the program listing window
+        //shows the file's whole chain image through - so the two views can never
+        //disagree; what is the card's own is the slice: 126 payload bytes of this
+        //sector, capped at BasicLineCap lines with the scroll invitation in the
+        //truncation note. From the middle of a chain the fragment before the first whole
+        //line is not a line at all, so the detokeniser skips to the first break and the
+        //card says so.
         private void AddBasicPane(List<CardLine> lines, SectorLinkInfo link, byte[] data)
         {
-            if (detokenizer == null)
-            {
-                lines.Add(Note("(no keyword table - raw bytes above)"));
-                return;
-            }
-            if (link.ChainIndex > 0)
-                lines.Add(Note("... (middle of chain, resynced at the first line break)"));
-            bool lastLineUnterminated;
-            var parsed = detokenizer.ParseLines(data, 126, link.ChainIndex > 0, out lastLineUnterminated);
-            if (parsed.Count == 0)
-            {
-                lines.Add(Note("(no whole BASIC line in this sector)"));
-                return;
-            }
-            int shown = 0;
-            for (; shown < parsed.Count && shown < BasicLineCap; shown++)
-            {
-                var address = "$" + parsed[shown].NextAddress.ToString("X4");
-                var text = new StringBuilder(address);
-                text.Append(" ").Append(parsed[shown].LineNumber)
-                    .Append(" ").Append(parsed[shown].Body);
-                lines.Add(new CardLine
-                {
-                    Text = text.ToString(),
-                    ItalicStart = 0,
-                    ItalicLength = address.Length,
-                    HighlightStart = -1,
-                    HighlightLength = 0,
-                });
-            }
-            if (shown < parsed.Count)
-                lines.Add(Note("... (listing truncated - pin the card to scroll)"));
-            else if (lastLineUnterminated)
-                lines.Add(link.NextTrack == 0 && link.NextSector == 0
-                    ? Note("... (the last line has no closing zero - the file is truncated)")
-                    : Note("... (the last line continues in the next sector)"));
+            lines.AddRange(BasicListing.Render(detokenizer, data, 126, link.ChainIndex > 0,
+                link.NextTrack != 0 || link.NextSector != 0, BasicLineCap, "this sector",
+                "... (listing truncated - pin the card to scroll)"));
         }
 
         //A data file as the text it carries: printable bytes verbatim, everything else -

@@ -214,6 +214,14 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Debugger\SectorActivityTracker.cs" />
+    <Compile Include="Debugger\CardLine.cs" />
+    <Compile Include="Debugger\CardTextView.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Debugger\BasicListing.cs" />
+    <Compile Include="Debugger\frmProgramListing.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Debugger\frmReferences.cs">
       <SubType>Form</SubType>
     </Compile>

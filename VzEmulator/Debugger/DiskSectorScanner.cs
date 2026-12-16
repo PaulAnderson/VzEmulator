@@ -36,6 +36,26 @@ namespace VzEmulator.Debugger
         public int StartAddress;
         public int EndAddress;
         public int SectorCount;
+
+        //What the record's first byte says the file is, for a header or a note to read:
+        //'T', 'B', 'D' and 'S' by their letters; anything else reads as an unknown file
+        //rather than a crash.
+        public string TypeName
+        {
+            get { return TypeNameOf(FileType); }
+        }
+
+        public static string TypeNameOf(char fileType)
+        {
+            switch (fileType)
+            {
+                case 'T': return "Basic";
+                case 'B': return "Binary";
+                case 'D': return "Data";
+                case 'S': return "Subdirectory";
+                default: return "file";
+            }
+        }
     }
 
     //What a single sector's link says about the file the directory chains through it: which
@@ -49,6 +69,12 @@ namespace VzEmulator.Debugger
         public int LoadAddress;
         public int NextTrack;
         public int NextSector;
+
+        //What the file's type byte says it is, as DiskFile.TypeName reads it.
+        public string TypeName
+        {
+            get { return DiskFile.TypeNameOf(FileType); }
+        }
     }
 
     //Reads a disk image and classifies every sector of every track, the way the sector maps
@@ -251,6 +277,22 @@ namespace VzEmulator.Debugger
             var file = FindFile(link.Name);
             if (file == null)
                 return false;
+            return TryBuildFileChainImage(file, out image, out baseAddress);
+        }
+
+        //The whole file's chain image, by the directory's own record rather than by a
+        //sector that happens to claim it - a viewer that starts from the file list, the
+        //way a program listing does, has the record and need not hunt for a sector first.
+        //False when the chain breaks or loops, or when the file is larger than the medium
+        //could hold; the image holds the file's 126 payload bytes per sector with the
+        //link bytes dropped, and baseAddress is where the file loads at.
+        public bool TryBuildFileChainImage(DiskFile file, out byte[] image, out int baseAddress)
+        {
+            image = null;
+            baseAddress = 0;
+            if (file == null)
+                return false;
+            EnsureScanned();
             baseAddress = file.StartAddress;
 
             var visited = new HashSet<int>();

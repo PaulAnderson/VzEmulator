@@ -43,6 +43,13 @@ namespace VzEmulator.Debugger
         private VzBasicDetokenizer detokenizer;
         private bool detokenizerTried;
 
+        //The files the file legend's entries stand for, one per entry and rebuilt with it,
+        //so a double-click can map the entry back to the directory record whose chain
+        //the program listing window follows. The listing window itself is made on the
+        //first double-click and kept thereafter.
+        private readonly List<DiskFile> legendFiles = new List<DiskFile>();
+        private frmProgramListing programListing;
+
         //What the drive has been doing to each sector, for the two activity colour modes:
         //fed from the drive's own read and write events below, read by the rings live.
         private readonly SectorActivityTracker activityTracker = new SectorActivityTracker();
@@ -56,6 +63,7 @@ namespace VzEmulator.Debugger
             fileLegendListBox.DrawMode = DrawMode.OwnerDrawFixed;
             fileLegendListBox.DrawItem += fileLegendListBox_DrawItem;
             fileLegendListBox.SelectedIndexChanged += FileLegendListBox_SelectedIndexChanged;
+            fileLegendListBox.DoubleClick += FileLegendListBox_DoubleClick;
             //Setting the combos here fires their change handlers, which is what puts the
             //first colour and alignment modes onto the ring view.
             colourModeComboBox.SelectedIndex = 1;
@@ -74,6 +82,8 @@ namespace VzEmulator.Debugger
                     hoverCard.Dispose();
                 if (pinnedCard != null)
                     pinnedCard.Dispose();
+                if (programListing != null)
+                    programListing.Dispose();
             };
         }
 
@@ -319,6 +329,24 @@ namespace VzEmulator.Debugger
                 ? scanner.Files[index].Name : null;
         }
 
+        //Double-clicking a legend entry opens the whole-program Basic listing of that
+        //file: its chain followed from its directory record into one image, detokenised
+        //whole rather than a sector at a time. The entry's file comes from the snapshot
+        //legendFiles was rebuilt with, so the record the listing walks is the record the
+        //entry was drawn from - including after the medium has moved on and the list is
+        //being rebuilt again.
+        private void FileLegendListBox_DoubleClick(object sender, EventArgs e)
+        {
+            var index = fileLegendListBox.SelectedIndex;
+            if (index < 0 || index >= legendFiles.Count)
+                return;
+            EnsureDetokenizer();
+            if (programListing == null)
+                programListing = new frmProgramListing(scanner, detokenizer);
+            programListing.ShowFile(legendFiles[index]);
+            programListing.Show();
+        }
+
         //Clicking a sector pins its card beside the pointer: the same reading the hover gave,
         //now scrollable and copyable, and dismissed by escape or by a click anywhere else.
         //Re-clicking a sector re-pins, so the first pinned card goes before the new one.
@@ -403,6 +431,7 @@ namespace VzEmulator.Debugger
             fileLegendListBox.Items.Clear();
             fileLegendColours.Clear();
             fileLegendDamaged.Clear();
+            legendFiles.Clear();
             var index = colourModeComboBox.SelectedIndex;
             if (index != 2 & index != 3)
             {
@@ -439,6 +468,7 @@ namespace VzEmulator.Debugger
                     file.Name, file.StartTrack, file.StartSector, file.SectorCount));
                 fileLegendColours.Add(colour);
                 fileLegendDamaged.Add(scanner.DamagedSectorsOf(file.Name));
+                legendFiles.Add(file);
             }
             if (selectedIndex >= 0 && selectedIndex < fileLegendListBox.Items.Count)
                 fileLegendListBox.SelectedIndex = selectedIndex;
