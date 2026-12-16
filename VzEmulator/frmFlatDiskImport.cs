@@ -18,6 +18,7 @@ namespace VzEmulator
         private readonly byte[] flatImage;
         private readonly string imageDescription;
         private readonly ComboBox orderCombo;
+        private readonly CheckBox reorderCheckBox;
         private readonly TextBox results;
         private readonly Label summaryLabel;
 
@@ -59,18 +60,35 @@ namespace VzEmulator
             orderCombo.Items.Add("Consecutive (0, 1, 2, ..., 15)");
             orderCombo.Items.Add("Reverse (15, 14, 13, ..., 0)");
             orderCombo.SelectedIndex = 0;
-            orderCombo.SelectedIndexChanged += (sender, e) => RunChecks();
+            orderCombo.SelectedIndexChanged += (sender, e) =>
+            {
+                //Re-ordering to the standard interleave only means anything when the
+                //order showing is not already that one - going back to standard would
+                //make the tick a no-op.
+                reorderCheckBox.Enabled = orderCombo.SelectedIndex != 0;
+                if (!reorderCheckBox.Enabled)
+                    reorderCheckBox.Checked = false;
+                RunChecks();
+            };
 
             var rerunButton = new Button { Text = "Re-run checks", Location = new Point(454, 109), Size = new Size(110, 26) };
             rerunButton.Click += (sender, e) => RunChecks();
+
+            reorderCheckBox = new CheckBox
+            {
+                Text = "Re-order sectors to standard interleave",
+                Location = new Point(14, 146),
+                AutoSize = true,
+                Enabled = false
+            };
 
             results = new TextBox
             {
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Location = new Point(14, 144),
-                Size = new Size(550, 300),
+                Location = new Point(14, 170),
+                Size = new Size(550, 274),
                 Font = new Font("Consolas", 8.5F)
             };
 
@@ -89,6 +107,7 @@ namespace VzEmulator
             Controls.Add(orderLabel);
             Controls.Add(orderCombo);
             Controls.Add(rerunButton);
+            Controls.Add(reorderCheckBox);
             Controls.Add(results);
             Controls.Add(summaryLabel);
             Controls.Add(importButton);
@@ -99,9 +118,16 @@ namespace VzEmulator
         }
 
         //The slot image the Import button will hand back, built with the order showing.
+        //When the re-order box is ticked the sectors are first rearranged so slot k holds
+        //the sector the standard interleave names, and the image is built with that order.
         public byte[] BuildSlotImage()
         {
-            return DiskImageImport.FlatToSlotImage(flatImage, SelectedOrder);
+            var source = SelectedOrder;
+            if (!reorderCheckBox.Checked)
+                return DiskImageImport.FlatToSlotImage(flatImage, source);
+            var standard = Disk.KnownSectorOrder(DiskImageImport.SectorsPerTrack);
+            var arranged = DiskImageImport.Reinterleave(flatImage, source, standard) ?? flatImage;
+            return DiskImageImport.FlatToSlotImage(arranged, standard);
         }
 
         private Byte[] SelectedOrder
@@ -133,10 +159,15 @@ namespace VzEmulator
             var report = new StringBuilder();
 
             report.AppendLine(string.Format("Sector order: {0}", orderCombo.Items[orderCombo.SelectedIndex]));
+            if (orderCombo.SelectedIndex != 0)
+                report.AppendLine("This order is not the standard VZ interleave - tick 'Re-order sectors to standard interleave' to write the disk out in standard order.");
             report.AppendLine();
             if (check.DirectorySensible)
             {
                 report.AppendLine(string.Format("Directory (track 0, sectors 0-14): {0} file record(s) found", check.Files.Count));
+                report.AppendLine(string.Format("  Directory sectors (logical): {0}{1}",
+                    string.Join(", ", check.DirectorySectors),
+                    check.DirectoryContiguous ? "" : " - blank sectors in between"));
                 foreach (var file in check.Files)
                 {
                     report.AppendLine(string.Format("  {0} {1,-8} starts T{2} S{3}, loads {4:X4}-{5:X4}",
@@ -153,14 +184,16 @@ namespace VzEmulator
                 report.AppendLine("Directory (track 0, sectors 0-14): no file records found");
             }
             report.AppendLine();
-            if (check.TrackerPresent)
-                report.AppendLine(string.Format("Tracker (track 0, sector 15): present ({0} bytes of data)", check.TrackerNonZeroBytes));
-            else
+            if (!check.TrackerPresent)
                 report.AppendLine("Tracker (track 0, sector 15): MISSING - the sector is empty");
+            else if (!check.TrackerPlausible)
+                report.AppendLine(string.Format("Tracker (track 0, sector 15): present ({0} bytes of data) but not bitmap-like - a tracker is at least half 0x00 or 0xFF bytes", check.TrackerNonZeroBytes));
+            else
+                report.AppendLine(string.Format("Tracker (track 0, sector 15): present ({0} bytes of data)", check.TrackerNonZeroBytes));
 
             results.Text = report.ToString();
             summaryLabel.Text = check.Summary;
-            summaryLabel.ForeColor = check.DirectorySensible && !check.HasFileProblems ? Color.DarkGreen : Color.Firebrick;
+            summaryLabel.ForeColor = check.OrderLooksRight ? Color.DarkGreen : Color.Firebrick;
         }
     }
 }

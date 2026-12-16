@@ -17,8 +17,9 @@ namespace VzEmulator
     //  - An image that is sector data alone: 16 sectors of 128 bytes on each of 40 tracks,
     //    81,920 bytes, no headers at all. The interleave and the track order have to be
     //    assumed - the standard one - and the import GUI checks that assumption against the
-    //    disk itself: a directory that parses from T0 S0, a tracker on T0 S15, and data at
-    //    the start sector of every file the directory names.
+    //    disk itself: a directory that parses from T0 S0 and sits contiguously, a tracker on
+    //    T0 S15 that looks like an allocation bitmap, and data at the start sector of every
+    //    file the directory names.
     public static class DiskImageImport
     {
         public const int FlatImageSize = 40 * 16 * 128;    // 81,920: sector data alone
@@ -180,6 +181,92 @@ namespace VzEmulator
             return slotImage;
         }
 
+        //True when order names each of the sixteen sectors of a track exactly once.
+        public static bool IsSectorOrderPermutation(Byte[] order)
+        {
+            if (order == null || order.Length != SectorsPerTrack)
+                return false;
+            var seen = new bool[SectorsPerTrack];
+            foreach (var sector in order)
+            {
+                if (sector >= SectorsPerTrack || seen[sector])
+                    return false;
+                seen[sector] = true;
+            }
+            return true;
+        }
+
+        //Rearranges a flat image so slot k of every track holds the sector targetOrder
+        //names, given the image holds sourceOrder today: slot j carries sector
+        //sourceOrder[j]. A consecutive source order means the sectors sit in logical
+        //order. Returns null when the image is missing or either order is not a
+        //permutation of the sector numbers.
+        public static byte[] Reinterleave(byte[] flatImage, Byte[] sourceOrder, Byte[] targetOrder)
+        {
+            if (flatImage == null || !IsSectorOrderPermutation(sourceOrder) || !IsSectorOrderPermutation(targetOrder))
+                return null;
+            var result = new byte[flatImage.Length];
+            for (int track = 0; track < Tracks; track++)
+            {
+                for (int slot = 0; slot < SectorsPerTrack; slot++)
+                {
+                    int source = Array.IndexOf(sourceOrder, targetOrder[slot]);
+                    Array.Copy(flatImage, (track * SectorsPerTrack + source) * 128,
+                        result, (track * SectorsPerTrack + slot) * 128, 128);
+                }
+            }
+            return result;
+        }
+
+        //Re-interleaves a stock slot image so slot k of every track holds the sector
+        //targetOrder names. The records are found at the fixed RecordSize spacing this
+        //app writes and validated - GAP and marker, IDAM checksum, the track number,
+        //and a track's sixteen sector numbers being the full set - then moved whole:
+        //a record's header already names the sector it carries, so relocating it needs
+        //no byte rewritten. Records that are not complete, valid, sixteen-per-track
+        //images are refused rather than mapped.
+        public static byte[] ReinterleaveSlotImage(byte[] slotImage, Byte[] targetOrder)
+        {
+            if (slotImage == null || slotImage.Length != Tracks * TrackLength || !IsSectorOrderPermutation(targetOrder))
+                return null;
+
+            var result = new byte[slotImage.Length];
+            for (int track = 0; track < Tracks; track++)
+            {
+                var sectorAt = new int[SectorsPerTrack];   // sector number held by each slot
+                for (int slot = 0; slot < SectorsPerTrack; slot++)
+                {
+                    int at = track * TrackLength + slot * RecordSize;
+                    for (int i = 0; i < Gap1AndMarker.Length; i++)
+                        if (slotImage[at + i] != Gap1AndMarker[i])
+                            return null;
+                    int trackNo = slotImage[at + Gap1AndMarker.Length];
+                    int sectorNo = slotImage[at + Gap1AndMarker.Length + 1];
+                    if (trackNo != track || sectorNo >= SectorsPerTrack
+                        || (byte)(trackNo + sectorNo) != slotImage[at + Gap1AndMarker.Length + 2])
+                        return null;
+                    sectorAt[slot] = sectorNo;
+                }
+                var seen = new bool[SectorsPerTrack];
+                foreach (var sector in sectorAt)
+                {
+                    if (seen[sector])
+                        return null;   // a track holding a sector twice cannot be mapped
+                    seen[sector] = true;
+                }
+                for (int slot = 0; slot < SectorsPerTrack; slot++)
+                {
+                    int source = Array.IndexOf(sectorAt, targetOrder[slot]);
+                    Array.Copy(slotImage, track * TrackLength + source * RecordSize,
+                        result, track * TrackLength + slot * RecordSize, RecordSize);
+                }
+                //The formatter's trailing bytes sit after the last record and stay put.
+                int recordsEnd = track * TrackLength + SectorsPerTrack * RecordSize;
+                Array.Copy(slotImage, recordsEnd, result, recordsEnd, TrackLength - SectorsPerTrack * RecordSize);
+            }
+            return result;
+        }
+
         //What the import GUI reports about a flat image under one assumed sector order:
         //whether the directory on track 0 parses, whether the tracker sector holds
         //anything, and whether every file the directory names starts on a sector that has
@@ -200,11 +287,40 @@ namespace VzEmulator
             }
 
             public List<FileCheck> Files = new List<FileCheck>();
+            public List<int> DirectorySectors = new List<int>();       // logical sectors holding records
+            public int[] DirectoryEntriesPerSector = new int[15];      // records in each of sectors 0-14
             public bool TrackerPresent;
             public int TrackerNonZeroBytes;
+            public byte[] TrackerBytes = new byte[128];
 
             public bool DirectorySensible => Files.Count > 0;
             public bool HasFileProblems => Files.Any(f => !f.StartSectorHasData);
+
+            //Records packed from sector 0: every sector before the last one holding an
+            //entry holds all eight, and the last one may be partial. A wrong order
+            //scatters the directory across blank sectors.
+            public bool DirectoryContiguous
+            {
+                get
+                {
+                    int last = -1;
+                    for (int sector = 0; sector < DirectoryEntriesPerSector.Length; sector++)
+                        if (DirectoryEntriesPerSector[sector] > 0)
+                            last = sector;
+                    for (int sector = 0; sector < last; sector++)
+                        if (DirectoryEntriesPerSector[sector] != 8)
+                            return false;
+                    return true;
+                }
+            }
+
+            //A real tracker is the allocation bitmap: at least half its bytes are 0x00 or
+            //0xFF. Directory text read as a tracker - what a wrong order does - fails this.
+            public bool TrackerPlausible =>
+                TrackerBytes.Count(b => b == 0x00 || b == 0xFF) * 2 >= TrackerBytes.Length;
+
+            public bool OrderLooksRight =>
+                DirectorySensible && DirectoryContiguous && !HasFileProblems && TrackerPresent && TrackerPlausible;
 
             public string Summary
             {
@@ -212,10 +328,14 @@ namespace VzEmulator
                 {
                     if (!DirectorySensible)
                         return "No file directory found on track 0 - the sector order is probably wrong.";
+                    if (!DirectoryContiguous)
+                        return "Directory entries are split by blank sectors - the sector order is probably wrong.";
                     if (HasFileProblems)
                         return "The directory parses, but some files do not start on a sector holding data.";
                     if (!TrackerPresent)
                         return "The disk looks sound, but there is no tracker on track 0 sector 15.";
+                    if (!TrackerPlausible)
+                        return "Track 0 sector 15 does not look like an allocation bitmap - the sector order is probably wrong.";
                     return "The sector order looks right for this disk.";
                 }
             }
@@ -251,6 +371,7 @@ namespace VzEmulator
                 var data = SectorData(0, sector);
                 if (data == null)
                     continue;
+                int sectorRecords = 0;
                 for (int entry = 0; entry < 8; entry++)
                 {
                     var record = new byte[16];
@@ -283,7 +404,11 @@ namespace VzEmulator
                             file.Problem = "the start sector is empty";
                     }
                     check.Files.Add(file);
+                    sectorRecords++;
                 }
+                check.DirectoryEntriesPerSector[sector] = sectorRecords;
+                if (sectorRecords > 0)
+                    check.DirectorySectors.Add(sector);
             }
 
             //The tracker: track 0 sector 15 holds the allocation bitmap the DOS reads back
@@ -291,6 +416,8 @@ namespace VzEmulator
             var tracker = SectorData(0, SectorsPerTrack - 1);
             check.TrackerNonZeroBytes = tracker == null ? 0 : tracker.Count(b => b != 0);
             check.TrackerPresent = check.TrackerNonZeroBytes > 0;
+            if (tracker != null)
+                Array.Copy(tracker, 0, check.TrackerBytes, 0, 128);
 
             return check;
         }
