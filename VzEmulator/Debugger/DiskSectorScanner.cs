@@ -388,8 +388,9 @@ namespace VzEmulator.Debugger
         //One sector's eight sixteen-byte records claimed into a directory's file list, the
         //rule the root and every subdirectory is read by: the type byte picks the file, the
         //name and its positions are read the same way wherever they sit, and a zero type
-        //ends the directory. False when it does, so the caller stops reading rather than
-        //carrying on past the end.
+        //ends the records this sector holds. False when it does - the root stops the whole
+        //directory on it, and a chained subdirectory weighs it against the sector's link
+        //bytes before carrying on to the next one.
         private bool ParseDirectorySector(byte[] data, List<DiskFile> claimed)
         {
             for (int record = 0; record < DirectoryRecordsPerSector; record++)
@@ -468,10 +469,12 @@ namespace VzEmulator.Debugger
             }
         }
 
-        //One subdirectory's chain read as directory records: each sector holds eight records
-        //in the root's own shape, and the chain runs to its zero link or to the directory's
-        //zero record, whichever comes first. The records it claims come back for the caller
-        //to walk and, when they are subdirectories, open.
+        //One subdirectory's chain read as directory records: each sector holds records in
+        //the root's own shape, and the chain runs from sector to sector on its link bytes.
+        //A sector's zero record ends only the records that sector holds - the last two bytes
+        //of a chained sector are the link, not a record - so the zero link is what ends the
+        //chain. The records it claims come back for the caller to walk and, when they are
+        //subdirectories, open.
         private List<DiskFile> ParseDirectoryChain(DiskFile subdir)
         {
             var claimed = new List<DiskFile>();
@@ -487,10 +490,9 @@ namespace VzEmulator.Debugger
                 if (!visited.Add(key))
                     break;                          // the chain loops: it has said all it will
                 var data = ReadSectorData(track, slot);
-                if (!ParseDirectorySector(data, claimed))
-                    break;                          // the directory's zero record ends it
+                ParseDirectorySector(data, claimed);  // a zero record ends this sector's records
                 if (data[126] == 0 && data[127] == 0)
-                    break;
+                    break;                              // the zero link ends the chain
                 track = data[126];
                 sector = data[127];
             }
