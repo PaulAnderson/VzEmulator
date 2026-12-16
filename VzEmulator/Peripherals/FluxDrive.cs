@@ -526,6 +526,11 @@ namespace VzEmulator.Peripherals
         {
             //As above: nothing to disarm.
         }
+        public bool IsAutosaveArmed(int driveIndex)
+        {
+            //As above: nothing is armed - a capture persists only via an explicit save.
+            return false;
+        }
 
         public void AttachDriveWatcher(IDriveWatcher watcher)
         {

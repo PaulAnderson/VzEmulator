@@ -30,6 +30,10 @@ namespace VzEmulator
         //to write back to, so the same call is a documented no-op there.
         void EnableAutosave(string fileName, int driveIndex);
         void DisableAutosave(int driveIndex);
+        //Whether per-sector persistence is armed for a drive - completed sector writes
+        //are being written back to a file as they happen. Only a sector drive can be;
+        //a flux drive always reports false.
+        bool IsAutosaveArmed(int driveIndex);
         void AttachDriveWatcher(IDriveWatcher watcher);
 
         //Whether a loaded medium differs from the file it was mounted from - the exit

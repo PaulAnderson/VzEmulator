@@ -651,6 +651,10 @@ namespace VzEmulator.Peripherals
         {
             diskContent[driveIndex].DisableAutosave();
         }
+        public bool IsAutosaveArmed(int driveIndex)
+        {
+            return diskContent[driveIndex].AutosaveEnabled;
+        }
 
         protected void OnTrackUpdated()
         {
@@ -673,7 +677,10 @@ namespace VzEmulator.Peripherals
                 CurrentSector = sector,
                 bytesWritten = data,
                 DriveNumber = activeDrive,
-                DataLocation = writeStartPosition
+                DataLocation = writeStartPosition,
+                //Whether this write is already on its way back to a file, so the status
+                //bar can withhold its save reminder when autosave is armed.
+                AutosaveArmed = diskContent[activeDrive].AutosaveEnabled
             });
         }
         protected void OnActiveDriveChanged(byte activeDrive)
