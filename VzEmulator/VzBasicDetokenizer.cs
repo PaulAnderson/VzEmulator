@@ -89,16 +89,25 @@ namespace VzEmulator
             return new VzBasicDetokenizer(entries.ToArray());
         }
 
-        //The BASIC text of up to length bytes, with the line terminator that separates BASIC
-        //lines shown as a newline. When the bytes are the middle of a file's chain rather
-        //than its start, the fragment before the first complete line is skipped - the caller
-        //says so with midChain and marks the result with an ellipsis itself.
-        public string Detokenize(byte[] data, int length, bool midChain)
+        //The file's lines as the machine holds them in memory, each line's body already in
+        //words. A line is the address of the next line's header (two bytes, little endian),
+        //the line's own number (two bytes, little endian), its body, and the zero byte that
+        //closes it - so the walk reads that header, keeps it only when the number is a real
+        //line number, takes the body up to the closing zero, and steps past it. The unused
+        //space after a file's last line therefore ends the listing rather than rendering as
+        //a run of blank lines. When the bytes are the middle of a file's chain rather than
+        //its start, the fragment before the first whole line is skipped - the caller says so
+        //with midChain and marks the result itself. The last line comes back unterminated
+        //when the bytes run out mid-line, which is how a file continues into the next
+        //sector.
+        public List<BasicLine> ParseLines(byte[] data, int length, bool midChain, out bool lastLineUnterminated)
         {
+            lastLineUnterminated = false;
+            var lines = new List<BasicLine>();
             if (data == null || length <= 0)
-                return "";
+                return lines;
             int at = 0;
-            int end = length;
+            int end = Math.Min(length, data.Length);
             if (midChain)
             {
                 while (at < end && data[at] != 0)
@@ -106,17 +115,36 @@ namespace VzEmulator
                 if (at < end)
                     at++;    // past the terminator: the fragment before it is not a line
                 else
-                    at = 0;  // no complete line in sight: show the fragment as it is
+                    return lines;   // no whole line in sight
             }
+            while (at + 4 <= end)
+            {
+                int lineNumber = data[at + 2] | (data[at + 3] << 8);
+                if (lineNumber < 1 || lineNumber > 63999)
+                    break;          // not a line header: unused space or a broken record
+                int terminator = IndexOf(data, at + 4, end, 0);
+                lines.Add(new BasicLine
+                {
+                    NextAddress = data[at] | (data[at + 1] << 8),
+                    LineNumber = lineNumber,
+                    Body = RenderRange(data, at + 4, terminator >= 0 ? terminator : end),
+                });
+                if (terminator < 0)
+                    lastLineUnterminated = true;
+                at = terminator >= 0 ? terminator + 1 : end;
+            }
+            return lines;
+        }
+
+        //A run of a line's body bytes in words: bytes below 0x80 are characters as they
+        //sit, tokens above 0x80 become the keywords the kernel itself would expand them
+        //to, and a token the table has no word for renders as [nn].
+        private string RenderRange(byte[] data, int from, int to)
+        {
             var text = new StringBuilder();
-            for (; at < end; at++)
+            for (int at = from; at < to; at++)
             {
                 byte b = data[at];
-                if (b == 0)
-                {
-                    text.Append("\r\n");
-                    continue;
-                }
                 if (b < 0x80)
                 {
                     text.Append((char)b);
@@ -130,6 +158,15 @@ namespace VzEmulator
                     text.Append("[").Append(b.ToString("X2")).Append("]");
             }
             return text.ToString();
+        }
+
+        //The first index of a value within a slice of the bytes, or -1 when it is not there.
+        private static int IndexOf(byte[] data, int from, int to, byte value)
+        {
+            for (int i = from; i < to; i++)
+                if (data[i] == value)
+                    return i;
+            return -1;
         }
 
         //A copy of the stock ROM's keyword table bytes, 0x1650 to the quote token at its
@@ -154,5 +191,15 @@ namespace VzEmulator
                 bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
             return bytes;
         }
+    }
+
+    //One BASIC line as the machine holds it in memory: the address the next line's header
+    //begins at - zero at the end of a file - the line's own number, and its body already
+    //read back into words.
+    public class BasicLine
+    {
+        public int NextAddress { get; set; }
+        public int LineNumber { get; set; }
+        public string Body { get; set; }
     }
 }
