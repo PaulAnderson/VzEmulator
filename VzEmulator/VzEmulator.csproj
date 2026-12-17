@@ -85,11 +85,25 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
+    <Compile Include="DiskImageImport.cs" />
+    <Compile Include="frmReinterleaveDiskImage.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="FolderDiskBuilder.cs" />
+    <Compile Include="VzBasicDetokenizer.cs" />
+    <Compile Include="DiskDirectoryEditor.cs" />
+    <Compile Include="frmFlatDiskImport.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="VzExtractor.cs" />
     <Compile Include="Controls\OverlayPanel.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Controls\OverlayPanelBase.cs">
       <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmDiskBrowser.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Debugger\frmDriveWatcher.cs">
       <SubType>Form</SubType>
@@ -134,6 +148,11 @@
     <Compile Include="MachineRunner.cs" />
     <Compile Include="MachinePresenter.cs" />
     <Compile Include="MachineStats.cs" />
+    <Compile Include="EmulatorSettings.cs" />
+    <Compile Include="frmRomSlots.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="RomSlots.cs" />
     <Compile Include="Peripherals\AddressChangedEventArgs.cs" />
     <Compile Include="Peripherals\AudioIn.cs" />
     <Compile Include="Peripherals\DriveStatusChange.cs" />
@@ -157,13 +176,20 @@
     <Compile Include="Screen\ImageGraphicsPainter.cs" />
     <Compile Include="Screen\ScreenConstants.cs" />
     <Compile Include="Screen\SearchResultsAnnotator.cs" />
+    <Compile Include="Screen\CharacterScreen.cs" />
     <Compile Include="StatusUpdater.cs" />
     <Compile Include="SystemTime.cs" />
     <Compile Include="Z80DotNetClockSynchronizer.cs" />
     <Compile Include="Z80dotNetCpuAdapter.cs" />
     <Compile Include="Z80dotNetMemoryAccessor.cs" />
+    <Compile Include="IDrive.cs" />
     <Compile Include="Peripherals\Disk.cs" />
+    <Compile Include="Peripherals\FluxDisk.cs" />
+    <Compile Include="Peripherals\FluxDrive.cs" />
+    <Compile Include="Peripherals\ScpImage.cs" />
+    <Compile Include="Peripherals\DiskConverter.cs" />
     <Compile Include="Peripherals\Drive.cs" />
+    <Compile Include="Peripherals\SectorChangeLog.cs" />
     <Compile Include="Peripherals\IPeripheral.cs" />
     <Compile Include="Peripherals\MemoryLatch.cs" />
     <Compile Include="Peripherals\Keyboard.cs" />
@@ -176,6 +202,33 @@
     </Compile>
     <Compile Include="Debugger\frmMemoryView.Designer.cs">
       <DependentUpon>frmMemoryView.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Debugger\frmDiskLayout.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmDiskLayout.Designer.cs">
+      <DependentUpon>frmDiskLayout.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Debugger\ExecutionProfiler.cs" />
+    <Compile Include="Debugger\AddressLabels.cs" />
+    <Compile Include="Debugger\DiskSectorScanner.cs" />
+    <Compile Include="Debugger\DiskDriveVisuals.cs" />
+    <Compile Include="Debugger\TrackRingsView.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Debugger\Z80Disassembler.cs" />
+    <Compile Include="Debugger\SectorHoverCard.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\SectorActivityTracker.cs" />
+    <Compile Include="Debugger\frmReferences.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmExecutionProfile.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmExecutionProfile.Designer.cs">
+      <DependentUpon>frmExecutionProfile.cs</DependentUpon>
     </Compile>
     <Compile Include="Debugger\frmDebug.cs">
       <SubType>Form</SubType>
@@ -203,6 +256,9 @@
     <Compile Include="VzFile.cs" />
     <Compile Include="FileIO.cs" />
     <Compile Include="Screen\TextModeRenderer.cs" />
+    <Content Include="Roms\VZ300_PaulDos.rom">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <None Include="UI Images\OpenVzFile.png" />
     <None Include="UI Images\SaveBasicProgram.png" />
     <None Include="UI Images\exit.png" />

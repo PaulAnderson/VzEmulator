@@ -10,9 +10,7 @@ namespace VzEmulator
 {
     public class MachineRunner
     {
-        private const string PlaceHolderRomFilename = "Roms/Placeholder.Rom";
-        private string romFilename = "Roms/VZ300.ROM";
-        private string dosRomFileName = "Roms/VZDOS.ROM";
+        private RomSlots roms;
         private bool dosRomPresent = true;
         private Timer watchTimer;
         private Timer debugTimer;
@@ -29,6 +27,7 @@ namespace VzEmulator
 
             fileIo = FileIO.GetDefaultImplementation();
             fileHandler = new FileHandler(fileIo, machine.Cpu.Memory, machine.VideoMemory);
+            roms = RomSlots.CreateDefaults(fileIo.ReadFile);
         }
 
         public void EnableTrace(bool value)
@@ -36,52 +35,37 @@ namespace VzEmulator
             _machine.TraceEnabled = value;
         }
 
-        internal void Start(string userFileName)
+        internal void Start(string userFileName, bool headless = false, string romFile = null)
         {
-
-            string fileName;
-
-            if (File.Exists(romFilename))
-            {
-                fileName = romFilename;
-            }
-            else
-            {
-                fileName = PlaceHolderRomFilename;
-            }
+            if (romFile != null)
+                roms.SetMain(romFile);
             if (graphicsPainter == null)
             {
                 graphicsPainter = new ImageGraphicsPainter(_machine.VideoMemory.Content, _machine.OutputLatch, 0, _machine.AuExtendedGraphicsLatch);
             }
 
-            byte[] program = new byte[0x6000];
-            var mainRom = fileIo.ReadFile(fileName);
-            mainRom.CopyTo(program, 0);
-            if (mainRom.Length<=0x4000 && File.Exists(dosRomFileName))
-            {
-                var dosRom = fileIo.ReadFile(dosRomFileName);
-                dosRom.CopyTo(program, 0x4000);
-            }
-            if (!dosRomPresent)
-            {
-                //clear bytes from 0x4000 to 0x5fff
-                for (int i = 0x4001; i < 0x6000; i++)
-                {
-                    program[i] = 0x00;
-                }
-            }
             _machine.ClockSynced = false;
-            _machine.Setup(program);
+            //Headless runs stop the CPU at Setup so the caller can mount disks, load programs
+            //and install its own stop callback before anything executes (deterministic runs).
+            _machine.AutoStartCpu = !headless;
+            //Sockets stay read-only for headless runs; an empty extra socket is ordinary RAM.
+            _machine.SetRomRegionWritable(0, false);
+            _machine.SetRomRegionWritable(1, false);
+            _machine.SetRomRegionWritable(2, roms.ExtraLoaded);
+            _machine.Setup(roms.BuildImage(dosRomPresent));
 
-            int targetCycleCount = 10000000;
-            _machine.SetCyclesCallback(() =>
+            if (!headless)
             {
-               
-                LatestImage = graphicsPainter.GetImage();
+                int targetCycleCount = 10000000;
+                _machine.SetCyclesCallback(() =>
+                {
 
-                
-                //todo back up state, ready to load next program
-            },targetCycleCount);
+                    LatestImage = graphicsPainter.GetImage();
+
+
+                    //todo back up state, ready to load next program
+                }, targetCycleCount);
+            }
 
         }
         public Bitmap GetImage()
@@ -126,14 +110,14 @@ namespace VzEmulator
 
             //Read image
             var image = fileIo.ReadFile(fileName);
-            var rom = fileIo.ReadFile(romFilename);
+            var romImage = roms.BuildImage(dosRomPresent);
             _machine.Cpu.Memory.SetContents(0, image); //todo don't read in the first 256 bytes, these are used for storing register since they are ROM in the VZ anyway
 
             //Set register values
             _machine.LoadRegistersFromMemory(z80);
 
             //re-load rom
-            z80.Memory.SetContents(0, rom, 0, 256);
+            z80.Memory.SetContents(0, romImage, 0, 256);
 
             //Refresh video memory
             _machine.VideoMemory.UpdateVideoMemoryFromMainMemory();
@@ -152,9 +136,8 @@ namespace VzEmulator
                 //Write memory to file
                 fileIo.WriteFile(fileName, _machine.Cpu.Memory.GetContents(0, 0xFFFF));
 
-                //re-read rom file to replace locations written with register values
-                var rom = fileIo.ReadFile(romFilename);
-                _machine.Cpu.Memory.SetContents(0, rom);
+                //re-copy the ROM image over the locations the register values were written to
+                _machine.Cpu.Memory.SetContents(0, roms.BuildImage(dosRomPresent));
             });
         }
 
@@ -335,14 +318,27 @@ namespace VzEmulator
             return addressRange;
         }
 
-        public void SaveDiskImage(string fileName, bool reFormat=false)
+        //The headless path: no dialogs, no drive-selection questions, so a non-standard
+        //image is mounted as it stands and nothing autosaves. Drive numbers are one-based,
+        //as everywhere above the drive itself.
+        public void SaveDiskImage(string fileName, int driveNo = 1, bool reFormat = false)
         {
-            _machine.Drive.SaveDiskImage(fileName, reFormat);
+            _machine.Drive.SaveDiskImage(fileName, driveNo - 1, reFormat);
         }
 
-        public void LoadDiskImage(string fileName)
+        public void LoadDiskImage(string fileName, int driveNo = 1)
         {
-            _machine.Drive.LoadDiskImage(fileName);
+            var fileContents = File.ReadAllBytes(fileName);
+            if (ScpImage.IsScpFormat(fileContents))
+            {
+                _machine.UseFluxDrives(true);
+                _machine.Drive.LoadFluxImage(new ScpImage(fileContents));
+            }
+            else
+            {
+                _machine.UseFluxDrives(false);
+                _machine.Drive.LoadDiskImage(fileContents, fileName, driveNo - 1);
+            }
         }
 
         internal IPrinterOutput GetPrinterOutput()

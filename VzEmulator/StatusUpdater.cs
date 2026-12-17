@@ -26,7 +26,12 @@ namespace VzEmulator
                     _controlToUpdate.Text = string.Format("Changed Active Drive: {0}", changeData.DriveNumber + 1);
                     break;
                 case DriveStatusChangeType.DataWrite:
-                    _controlToUpdate.Text = string.Format($"Disk Write: Drive {changeData.DriveNumber+1} Track {changeData.CurrentTrack}, Sector {changeData.CurrentSector}, {changeData.bytesWritten.Length} bytes written. You must save disk image to persist changes");
+                    var message = $"Disk Write: Drive {changeData.DriveNumber + 1} Track {changeData.CurrentTrack}, Sector {changeData.CurrentSector}, {changeData.bytesWritten.Length} bytes written";
+                    //The reminder is for drives that would otherwise lose the write: with
+                    //autosave armed the sector is already on its way back to the file.
+                    if (!changeData.AutosaveArmed)
+                        message += ". You must save disk image to persist changes";
+                    _controlToUpdate.Text = message;
                     break;
                  
             }

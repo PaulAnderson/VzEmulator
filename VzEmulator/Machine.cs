@@ -22,9 +22,17 @@ namespace VzEmulator
 
         private bool cpuIsSetup = false;
         private bool resetting;
+
+        // When false, StartCpuTask does not start the CPU thread. The headless command line
+        // disassembler sets this before Setup so it can mount disk images, load programs and
+        // wire up its own stop callback before a single instruction executes, which makes a
+        // boot run reproducible. The GUI always leaves it true (default).
+        internal bool AutoStartCpu { get; set; } = true;
         private InstructionTracer tracer;
+        private ExecutionProfiler executionProfile = new ExecutionProfiler();
         private readonly PeripheralRouter router = new PeripheralRouter();
-        private readonly Drive drive = new Drive();
+        private IDrive drive = new Drive();
+        private IDriveWatcher attachedDriveWatcher;
         
         private readonly Rom rom = new Rom();
         private IMemoryAccessor memory;
@@ -59,7 +67,8 @@ namespace VzEmulator
         public double InstructionCount { get; set; }
         public double ClockCycleCount { get; set; }
         
-        public Drive Drive => drive;
+        public IDrive Drive => drive;
+        public ExecutionProfiler ExecutionProfile => executionProfile;
         public bool TraceEnabled { get; set; }
         public bool ClockSynced
         {
@@ -98,8 +107,7 @@ namespace VzEmulator
             //todo a list of clock synced devices
             ((IClockSynced)sound).ClockSyncEnabled = true;
             ((IClockSynced)sound).ClockFrequency = VzConstants.ClockFrequencyMhz;
-            ((IClockSynced)drive).ClockSyncEnabled = false;
-            ((IClockSynced)drive).ClockFrequency = VzConstants.ClockFrequencyMhz;
+            ConfigureDriveClockSync();
             ((IClockSynced)Keyboard).ClockSyncEnabled = false;
             ((IClockSynced)Keyboard).ClockFrequency = VzConstants.ClockFrequencyMhz;
 
@@ -107,7 +115,7 @@ namespace VzEmulator
 
         internal void StartCpuTask()
         {
-            if (Cpu != null)
+            if (Cpu != null && AutoStartCpu)
                 Task.Run(() => Cpu.Continue());
         }
 
@@ -261,6 +269,12 @@ namespace VzEmulator
             InstructionCount += 1;
             ClockCycleCount += args.TStates;
 
+            //The histogram is one array write per instruction, so it is always collected: it
+            //costs nothing next to the clock sync and event handling above, and the view of it
+            //is only built when one is asked for. Reset clears it, so a routine can be measured
+            //on its own.
+            executionProfile.CountExecutedInstruction(args.Address);
+
             //todo a list of clock cycle watchers
             //Clock sync for devices that care about the current clock cycle but are not used to control the cpu speed
             ((IClockSynced)InpLatch).ProcessClockCycles(args.TStates);
@@ -270,8 +284,7 @@ namespace VzEmulator
 
             if (resetting)
             {
-                Cpu.Reset();
-                router.Reset();
+                ResetMachineState();
                 resetting = false;
             }
 
@@ -340,14 +353,14 @@ namespace VzEmulator
             }
 
             if (TraceEnabled)
-                tracer.TraceNextInstruction();
+                tracer.TraceNextInstruction(args);
              
         }
 
         private void CpuOnBeforeInstructionExecution(object sender, InstructionEventArgs args)
         {
-        
-        if (args.Address == 0x1D37)//RUN keyword
+#if DEBUG_TRACE
+            if (args.Address == 0x1D37)//RUN keyword
             {
                 Console.WriteLine($"{args.Address:X4}  " +
                        $"A:{Cpu.Registers.AF:X4}," +
@@ -358,11 +371,10 @@ namespace VzEmulator
                        $"IY:{Cpu.Registers.IY:X4}," +
                        $"SP:{Cpu.Registers.SP:X4}," +
                        $"PC:{Cpu.Registers.PC:X4}," +
-                       $"Int State:{Cpu.InterruptEnableFlag.IsEnabled:X2}," + 
+                       $"Int State:{Cpu.InterruptEnableFlag.IsEnabled:X2}," +
                         $"IFF1:{Cpu.Registers.IFF1:X2},");
 
             }
-#if DEBUG_TRACE
             if (args.OpCode[0] == 0xC4 ||
                 args.OpCode[0] == 0xD4 ||
                 args.OpCode[0] == 0xE4 ||
@@ -433,6 +445,7 @@ namespace VzEmulator
             {
                 if (args.IsRead)
                 {
+#if DEBUG_TRACE
                     if (args.Address>=0x7aE9 && args.Address < 0x7aF9)
                     {
                           Console.WriteLine($"Read from basic program memory {args.Address:X4}");
@@ -441,6 +454,7 @@ namespace VzEmulator
                     {
                         Console.WriteLine($"Read from basic program memory {args.Address:X4}");
                     }
+#endif
                     byte? value = router.HandleMemoryRead(args.Address);
                     if (value.HasValue)
                     {
@@ -505,7 +519,7 @@ namespace VzEmulator
                 Cpu.MemoryAccess += OnCpuBusAccess;
                 Cpu.PortAccess += OnCpuBusAccess;
 
-                Cpu.Reset();
+                ResetMachineState();
                 StartCpuTask();
 
                 cpuIsSetup = true;
@@ -516,7 +530,7 @@ namespace VzEmulator
                 memory.SetContents(0, program);
 
                 if (Cpu.IsHalted)
-                    Cpu.Reset();
+                    ResetMachineState();
                 else
                     resetting = true;
             }
@@ -529,12 +543,57 @@ namespace VzEmulator
 
         internal void AttachDriveWatcher(IDriveWatcher watcher)
         {
-            drive.DriveStatusChangeEvent += (object sender, DriveStatusChange e) => watcher.NotifyDriveStatusChange(e);
+            attachedDriveWatcher = watcher;
+            drive.AttachDriveWatcher(watcher);
         }
 
-        internal void SetClockSync(bool clockSynced)
+        private void ConfigureDriveClockSync()
         {
-            throw new NotImplementedException();
+            ((IClockSynced)drive).ClockSyncEnabled = false;
+            ((IClockSynced)drive).ClockFrequency = VzConstants.ClockFrequencyMhz;
+        }
+
+        //The drive type follows the kind of medium, so both types cannot be registered at once.
+        private bool fluxDrivesSelected = false;
+        public bool FluxDrivesSelected => fluxDrivesSelected;
+
+        public void UseFluxDrives(bool flux)
+        {
+            if (flux == fluxDrivesSelected)
+                return;
+            router.Remove(drive);
+            drive = flux ? (IDrive)new FluxDrive() : new Drive();
+            fluxDrivesSelected = flux;
+            router.Add(drive);
+            ConfigureDriveClockSync();
+            if (attachedDriveWatcher != null)
+                drive.AttachDriveWatcher(attachedDriveWatcher);
+        }
+
+        //The ROM sockets are masked ROM on the real machine, so a populated socket blocks
+        //writes - unless its region has been marked writable for development. Region 0 is
+        //the main socket (0x0000-0x3FFF), 1 the DOS socket (0x4000-0x5FFF) and 2 the extra
+        //socket (0x6000-0x67FF); an empty socket's region should be marked writable.
+        public void SetRomRegionWritable(int region, bool writable)
+        {
+            rom.SetRomRegionWritable(region, writable);
+        }
+
+        //Everything a running machine carries over from one program to the next. There were three
+        //places that restarted the machine and they did not all reset the same things: the deferred
+        //path reset the cpu and the peripherals but not the profiler, and the two Setup paths
+        //reset the cpu alone. A profile from the program that was just replaced would then be
+        //shown as if it belonged to the one that was loaded.
+        //
+        //The rate counters are deliberately not cleared here. The stats timer divides them by the
+        //interval and zeroes them every 500 ms, and SetCyclesCallback uses ClockCycleCount as the
+        //base for a pending callback - resetting them mid-flight would both lose a rate reading and
+        //leave that callback waiting for a cycle count that has already gone backwards.
+        private void ResetMachineState()
+        {
+            Cpu.Reset();
+            router.Reset();
+            executionProfile.Reset();
         }
 
         internal void Call(ushort v)

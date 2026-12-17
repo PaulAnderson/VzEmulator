@@ -1,0 +1,110 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace VzEmulator
+{
+    //The app's small store of persistent preferences. It has no other home: there is no
+    //settings mechanism anywhere else, and Properties.Settings exists but is empty. A
+    //plain key=value file under %APPDATA%\VzEmulator, read on first access and rewritten
+    //on every change. Nothing here may ever throw - a settings file that cannot be read
+    //or written simply leaves the defaults in place.
+    public static class EmulatorSettings
+    {
+        private static readonly object settingsLock = new object();
+        private static bool loaded;
+        private static readonly Dictionary<string, string> values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static string SettingsPath
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VzEmulator", "settings.ini");
+            }
+        }
+
+        private static void Load()
+        {
+            lock (settingsLock)
+            {
+                if (loaded) return;
+                loaded = true;
+                try
+                {
+                    if (!File.Exists(SettingsPath)) return;
+                    foreach (var line in File.ReadAllLines(SettingsPath))
+                    {
+                        var text = line.Trim();
+                        if (text.Length == 0 || text.StartsWith(";") || text.StartsWith("#")) continue;
+                        var split = text.IndexOf('=');
+                        if (split <= 0) continue;
+                        values[text.Substring(0, split).Trim()] = text.Substring(split + 1).Trim();
+                    }
+                }
+                catch
+                {
+                    //A settings file that cannot be read simply holds its defaults.
+                }
+            }
+        }
+
+        private static void Save()
+        {
+            lock (settingsLock)
+            {
+                try
+                {
+                    var lines = new List<string>();
+                    foreach (var pair in values)
+                        lines.Add(pair.Key + "=" + pair.Value);
+                    File.WriteAllLines(SettingsPath, lines);
+                }
+                catch
+                {
+                    //Preferences that cannot be saved are simply not saved.
+                }
+            }
+        }
+
+        private static string GetString(string key, string fallback)
+        {
+            Load();
+            lock (settingsLock)
+            {
+                string value;
+                return values.TryGetValue(key, out value) ? value : fallback;
+            }
+        }
+
+        private static bool GetBool(string key, bool fallback)
+        {
+            var text = GetString(key, null);
+            if (text == null) return fallback;
+            bool parsed;
+            return bool.TryParse(text, out parsed) ? parsed : fallback;
+        }
+
+        //Whether a disk mounted from a file gets per-sector autosave to that file by
+        //default. On unless the user has turned it off.
+        public static bool AutosaveDisks
+        {
+            get { return GetBool("AutosaveDisks", true); }
+            set { Load(); lock (settingsLock) { values["AutosaveDisks"] = value ? "true" : "false"; } Save(); }
+        }
+
+        //Whether completed sector writes are journaled, old and new contents in hex.
+        public static bool LogSectorChanges
+        {
+            get { return GetBool("LogSectorChanges", false); }
+            set { Load(); lock (settingsLock) { values["LogSectorChanges"] = value ? "true" : "false"; } Save(); }
+        }
+
+        //The sector log's file. Empty means derive the log's name from the mounted
+        //image's own file, beside it.
+        public static string SectorLogPath
+        {
+            get { return GetString("SectorLogPath", ""); }
+            set { Load(); lock (settingsLock) { values["SectorLogPath"] = value ?? ""; } Save(); }
+        }
+    }
+}

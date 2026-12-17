@@ -9,6 +9,20 @@ namespace VzEmulator.Screen
 {
     public class ScreenConstants
     {
+        //The machine's own screen. Everything here is the shape the hardware presents, not a guess.
+        internal const int MachineColumns = 32;
+        internal const int MachineRows = 16;
+
+        //The debugger's byte view, which has always been wider than the machine's screen because it
+        //shows an address, eight bytes and a glyph column.
+        internal const int MemoryViewColumns = 48;
+        internal const int MemoryViewRows = 16;
+
+        //The code view wants more columns still: an address, the bytes, a mnemonic, its operands and
+        //a label for a branch target do not fit in 32, and truncating a line would hide the branch.
+        internal const int CodeViewColumns = 64;
+        internal const int CodeViewRows = 16;
+
         internal static Color[] ColourModecolours => new Color[]
    {
             VzConstants.Colour.VZ_BR_GREEN,

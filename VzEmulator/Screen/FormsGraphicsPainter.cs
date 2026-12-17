@@ -98,8 +98,8 @@ namespace VzEmulator.Screen
         internal FormsGraphicsPainter(Control ctrl, Byte[] VideoMemory,int RefreshIntervalMS, int screenSizeX = 32, int screenSizeY = 16 )
        : base(VideoMemory, null, 0, null)
         {
-            ((TextModeRenderer)TextModeRenderer).ScreenSizeX= screenSizeX;
-            ((TextModeRenderer)TextModeRenderer).ScreenSizeY = screenSizeY;
+            TextModeRenderer.ScreenSizeX = screenSizeX;
+            TextModeRenderer.ScreenSizeY = screenSizeY;
 
             if (ctrl != null)
             {

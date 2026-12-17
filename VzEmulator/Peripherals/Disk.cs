@@ -22,17 +22,119 @@ namespace VzEmulator.Peripherals
         //GAP2: 5 bytes of 0x80h, 1 byte of 0x00h, 0xC3,0x18,0xE7,0xFE
         //Data: 128 Bytes
         //Checksum: 2 Bytes
-        Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
+        static readonly Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
+
+        //The interleave an eighteen-sector track is written with, taken from the T_INT18
+        //table in PaulDos's own formatter, so a synthesised eighteen-sector disk lays
+        //its sectors out the way the real thing does.
+        static readonly Byte[] eighteenSectorOrder = new Byte[] { 0x00, 0x0B, 0x04, 0x0F, 0x08, 0x01, 0x0C, 0x05, 0x10, 0x09, 0x02, 0x0D, 0x06, 0x11, 0x0A, 0x03, 0x0E, 0x07 };
+
+        //The interleave a sector count is written with when the image has no sectors to
+        //learn one from: the stock sixteen, the eighteen above, or consecutive numbering
+        //for anything else.
+        public static Byte[] KnownSectorOrder(int sectorsPerTrack)
+        {
+            if (sectorsPerTrack == standardSectorOrder.Length)
+                return (Byte[])standardSectorOrder.Clone();
+            if (sectorsPerTrack == eighteenSectorOrder.Length)
+                return (Byte[])eighteenSectorOrder.Clone();
+            var order = new Byte[sectorsPerTrack];
+            for (int i = 0; i < order.Length; i++)
+                order[i] = (byte)i;
+            return order;
+        }
+
+        //The interleave this disk's sectors are laid out in: physical slot k of a track
+        //holds the sector numbered here. A loaded image learns its order from the sectors
+        //it actually holds; a fresh one takes the stock table for its sector count.
+        //A decoder that recovers a sector by its number puts it back in the slot the
+        //number names.
+        private Byte[] sectorOrder;
+
+        private Byte[] SectorInterleave
+        {
+            get
+            {
+                if (sectorOrder == null || sectorOrder.Length != SectorsPerTrack)
+                    sectorOrder = KnownSectorOrder(SectorsPerTrack);
+                return sectorOrder;
+            }
+        }
+
+        //The slot a sector number sits in, or -1 when this disk does not hold that sector.
+        public int SlotOfSector(int sectorNo)
+        {
+            var order = SectorInterleave;
+            for (int slot = 0; slot < order.Length; slot++)
+                if (order[slot] == (byte)sectorNo)
+                    return slot;
+            return -1;
+        }
+
+        //The other direction: the sector number a physical slot holds. Sectors repeat past the
+        //end of the list, so the slot is taken modulo the number of sectors per track.
+        public int SectorOfSlot(int slot)
+        {
+            var order = SectorInterleave;
+            var wrapped = slot % order.Length;
+            if (wrapped < 0) wrapped += order.Length;
+            return order[wrapped];
+        }
+
+        //The name of the image file this disk was loaded from, when it came from one.
+        public string ImageFileName
+        {
+            get { return fileName; }
+        }
         Byte[] GAP1IDAM = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xFE, 0xE7, 0x18, 0xC3 };
         Byte[] GAP2 = new Byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xC3, 0x18, 0xE7, 0xFE };
 
         public int Size = 99200;
         public int TrackLength = 2480;   // 99200/40
         public int Tracks = 40;
-        public const int SectorsPerTrack = 16;
+        //Sectors per track is per-image: sixteen is the stock geometry, but a disk
+        //formatted for eighteen sectors - or one reaching past forty tracks - carries
+        //what it actually holds. LoadDiskImage and the sector-list constructor below
+        //fill these in from the image itself.
+        public int SectorsPerTrack = 16;
         private bool hasChanges;
         private string fileName;
         private byte[] contents;
+
+        //Per-sector persistence: when a disk mounted from a file has autosave armed, a
+        //write burst that completes a sector is written straight back to that file, so
+        //nothing depends on anyone remembering to save. One lock guards the contents and
+        //the stream together - write bursts arrive on the CPU thread, saves and editor
+        //writes on the UI thread.
+        private readonly object fileLock = new object();
+        private FileStream autosaveStream;
+
+        //The image as it stood before the most recent write burst touched it. A burst's
+        //bytes are already in contents by the time the drive reports the burst finished,
+        //so this is where the journal's "old" side of a sector comes from: each sector a
+        //burst completes is copied back into the baseline once it has been dealt with,
+        //leaving the baseline holding the state the next burst will change. Refreshed
+        //wholesale at every point the image is replaced or persisted.
+        private byte[] baseline;
+
+        //Whether the in-memory image differs from the file it was loaded from - or from
+        //nothing at all, for an image that never came from one.
+        public bool HasChanges
+        {
+            get { return hasChanges; }
+        }
+        //Whether per-sector persistence is armed for this disk.
+        public bool AutosaveEnabled
+        {
+            get { return autosaveStream != null; }
+        }
+        //Force the disk to count as changed - an in-memory-only mount starts out dirty,
+        //because none of its contents have ever been saved anywhere.
+        public void MarkDirty()
+        {
+            hasChanges = true;
+        }
+
         public byte this[int address] {
             get
             {
@@ -76,7 +178,19 @@ namespace VzEmulator.Peripherals
         }
         private int GetSectorChecksumLocation(Sector sector)
         {
-            return sector.startIndex + GAP1IDAM.Length + 3 + GAP2.Length + sector.dataLength + 1;
+            //The checksum pair sits immediately after the sector's data bytes - the
+            //placement WriteSectors writes with and FindSoftSectors verifies against, on
+            //images both synthesised and real. Derived from the sector's own data start
+            //rather than a fixed header size, so a sector found under a longer GAP1 lands
+            //its checksum in the same place.
+            return sector.dataStartIndex + sector.dataLength;
+        }
+        //The last byte of a sector's record: the high byte of its data checksum.
+        //Sector.length stops short of it, so anything that writes or overlap-tests a
+        //whole record - autosave, say - has to reach this far.
+        private int SectorRecordEnd(Sector sector)
+        {
+            return GetSectorChecksumLocation(sector) + 2;
         }
         public int Length { get
             {
@@ -94,10 +208,99 @@ namespace VzEmulator.Peripherals
 
         public Disk(IEnumerable<Sector> sectors)
         {
+            //A disk built from sectors takes its geometry from them, so an
+            //eighteen-sector or longer disk is written at its own size rather than
+            //the stock one.
+            ApplyDetectedGeometry(sectors);
             contents = new Byte[Size];
             WriteSectors(sectors);
+            baseline = (byte[])contents.Clone();
         }
-        public void WriteSectors(IEnumerable<Sector> sectors) { 
+
+        //The geometry an image or a list of sectors tells: how many tracks it reaches,
+        //how many sectors its fullest track holds, how long a track is, and which
+        //sector sits in which slot. A list with no sectors in it - a blank disk, say -
+        //leaves the stock geometry standing.
+        private void ApplyDetectedGeometry(IEnumerable<Sector> sectors)
+        {
+            var list = sectors.ToList();
+            if (list.Count == 0)
+                return;
+
+            var perTrack = new Dictionary<int, List<Sector>>();
+            foreach (var sector in list)
+            {
+                List<Sector> track;
+                if (!perTrack.TryGetValue(sector.trackNo, out track))
+                    perTrack[sector.trackNo] = track = new List<Sector>();
+                track.Add(sector);
+            }
+
+            //Sectors per track: however many the fullest track holds. A track that was
+            //only half formatted does not shrink the count.
+            var fullest = perTrack.Values.First();
+            foreach (var track in perTrack.Values)
+                if (track.Count > fullest.Count)
+                    fullest = track;
+            SectorsPerTrack = fullest.Count;
+
+            //Tracks: never fewer than the stock forty - an image whose first few tracks
+            //are the only ones formatted has not told us it is any shorter - but more
+            //when it reaches past them.
+            foreach (var trackNo in perTrack.Keys)
+                Tracks = Math.Max(Tracks, trackNo + 1);
+
+            //Track length: the first sector found on track 1 begins one whole track in.
+            //An image without any track 1 sector to measure from falls back to the
+            //slots its sectors occupy plus the formatter's trailing gap.
+            var slotLength = GAP1IDAM.Length + 3 + GAP2.Length + 128 + 2;
+            List<Sector> track1;
+            if (perTrack.TryGetValue(1, out track1))
+                TrackLength = track1.OrderBy(s => s.startIndex).First().startIndex;
+            if (TrackLength <= 0 || TrackLength > int.MaxValue / 2)
+                TrackLength = SectorsPerTrack * slotLength + 16;
+
+            //A track the contents do not reach is not a track the disk holds, however
+            //many sectors were formatted on the tracks it does reach.
+            if (contents != null && Tracks * TrackLength > contents.Length)
+                Tracks = contents.Length / TrackLength;
+
+            if (contents == null)
+                Size = Tracks * TrackLength;
+            else if (Tracks * TrackLength <= contents.Length)
+                Size = Tracks * TrackLength;
+
+            //The interleave: read the physical order off the fullest track. A sector
+            //found at slot k of that track is the sector slot k holds.
+            var byOffset = new int?[SectorsPerTrack];
+            bool complete = true;
+            foreach (var sector in fullest)
+            {
+                int slot = (sector.startIndex % TrackLength) / slotLength;
+                if (slot < 0 || slot >= SectorsPerTrack || byOffset[slot].HasValue)
+                {
+                    complete = false;
+                    break;
+                }
+                byOffset[slot] = sector.sectorNo;
+            }
+            if (!complete)
+            {
+                //An odd layout: fall back to the order the sectors were found in.
+                fullest.Sort((a, b) => a.startIndex.CompareTo(b.startIndex));
+                var order = new Byte[SectorsPerTrack];
+                for (int slot = 0; slot < SectorsPerTrack; slot++)
+                    order[slot] = slot < fullest.Count ? (byte)fullest[slot].sectorNo : (byte)0;
+                sectorOrder = order;
+                return;
+            }
+            var sectorMap = new Byte[SectorsPerTrack];
+            for (int slot = 0; slot < SectorsPerTrack; slot++)
+                sectorMap[slot] = (byte)byOffset[slot].Value;
+            sectorOrder = sectorMap;
+        }
+
+        public void WriteSectors(IEnumerable<Sector> sectors) {
             //Create disk image based on sectors
 
             int standardSectorLength = GAP1IDAM.Length + 3 + GAP2.Length + 128 + 2;
@@ -105,7 +308,7 @@ namespace VzEmulator.Peripherals
             {
                 for (int sector = 0; sector<SectorsPerTrack;sector++)
                 {
-                    var mappedSectorNo = standardSectorOrder[sector];
+                    var mappedSectorNo = SectorInterleave[sector];
                     var sectorData = sectors.Where(s => s.trackNo == track && s.sectorNo == mappedSectorNo).FirstOrDefault();
                     int sectorStartIndex = track * TrackLength + sector * standardSectorLength;
                     GAP1IDAM.CopyTo(contents, sectorStartIndex);
@@ -131,37 +334,210 @@ namespace VzEmulator.Peripherals
 
         public void LoadDiskImage(string fileName)
         {
-            var fileContents = File.ReadAllBytes(fileName);
-            if (fileContents.Length>Size)
-            {
-                //todo handle unknown disk format
-                contents = fileContents;
-
-            }
-            else
-            {
-                contents = new Byte[Size];
-                fileContents.CopyTo(contents, 0);
-            }
-            this.fileName = fileName;
-
-            //Check format
-            var sectors = FindSoftSectors();
-
-            //find first sector on track 1
-            var firstSector = sectors.Where(s => s.trackNo == 1).OrderBy(s => s.sectorNo).First();
-            TrackLength = firstSector.startIndex;
-
+            LoadDiskImage(File.ReadAllBytes(fileName), fileName);
         }
+        //Reshape this disk to a geometry and drop its contents. The stock buffer is the
+        //stock size, so copying a longer medium - more tracks, more sectors - into a disk
+        //that has not been told its shape yet would truncate it. LoadDiskImage and the
+        //sector-list constructor fill geometry in from what they are given; this is for a
+        //caller that already knows what shape the medium is.
+        public void Reshape(int tracks, int trackLength, int sectorsPerTrack)
+        {
+            Tracks = tracks;
+            TrackLength = trackLength;
+            SectorsPerTrack = sectorsPerTrack;
+            Size = tracks * trackLength;
+            contents = new Byte[Size];
+            baseline = (byte[])contents.Clone();
+            sectorOrder = null;
+        }
+
+        public void LoadDiskImage(byte[] fileContents, string imageFileName = null)
+        {
+            lock (fileLock)
+            {
+                //A fresh mount is clean, and any autosave the previous mount had armed
+                //must not go on writing this image over the old file.
+                CloseAutosaveStream();
+                hasChanges = false;
+
+                //An image with no name of its own - a synthesised folder disk, or bytes handed
+                //over without a file behind them - reports none, and any previous name is
+                //dropped with it.
+                fileName = imageFileName;
+                if (fileContents.Length>Size)
+                {
+                    //An image larger than the stock geometry - more sectors per track, more
+                    //tracks, or both - is taken as it stands.
+                    contents = fileContents;
+
+                }
+                else
+                {
+                    contents = new Byte[Size];
+                    fileContents.CopyTo(contents, 0);
+                }
+                Size = contents.Length;
+
+                //Check format, and let the image tell us its own geometry: how many tracks
+                //it reaches, how many sectors its fullest track holds, and how long a
+                //track is. A blank image has nothing to detect from and keeps the stock.
+                var sectors = FindSoftSectors().ToList();
+                ApplyDetectedGeometry(sectors);
+
+                //The mounted image is the baseline the journal's "old" side reads from.
+                baseline = (byte[])contents.Clone();
+            }
+        }
+
+        //Arm per-sector persistence: from now on, every write burst that completes a
+        //sector is written back to this file as it happens. The caller owns the file's
+        //existence - this opens it for writing and, if it is shorter than the image,
+        //extends it, but never replaces its contents wholesale.
+        public void EnableAutosave(string fileName)
+        {
+            lock (fileLock)
+            {
+                CloseAutosaveStream();
+                this.fileName = fileName;
+                autosaveStream = OpenForWrite(fileName);
+            }
+        }
+        public void DisableAutosave()
+        {
+            lock (fileLock)
+            {
+                CloseAutosaveStream();
+            }
+        }
+        private FileStream OpenForWrite(string path)
+        {
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+            if (stream.Length < contents.Length)
+                stream.SetLength(contents.Length);
+            return stream;
+        }
+        private void CloseAutosaveStream()
+        {
+            if (autosaveStream != null)
+            {
+                autosaveStream.Dispose();
+                autosaveStream = null;
+            }
+        }
+
+        //Called by the drive when a write burst has just finished: every sector the
+        //burst touched gets its checksum refreshed in memory - the drive writes through
+        //the plain indexer, so nothing else would - and, when autosave is armed, the
+        //changed sectors are written back to the image's file, and journalled when the
+        //sector log is on. scanStart/scanEnd bound the region to search for sector
+        //headers; rangeStart/rangeEnd bound the bytes the burst actually wrote.
+        public void OnSectorWriteComplete(int scanStart, int scanEnd, int rangeStart, int rangeEnd, int driveNumber)
+        {
+            if (scanStart < 0) scanStart = 0;
+            if (scanEnd > contents.Length - 1) scanEnd = contents.Length - 1;
+            if (scanEnd < scanStart) return;
+
+            lock (fileLock)
+            {
+                var sectors = FindSoftSectors(true, scanStart, scanEnd, quiet: true);
+                foreach (var sector in sectors)
+                {
+                    //Only the sectors the burst's bytes actually land in. The record's
+                    //end is its checksum's high byte, one past sector.length.
+                    var recordEnd = Math.Min(SectorRecordEnd(sector), contents.Length);
+                    if (recordEnd <= rangeStart || sector.startIndex >= rangeEnd)
+                        continue;
+
+                    //The burst's bytes are already in contents, so the pre-write image
+                    //comes from the baseline, not from what the burst just wrote.
+                    var oldData = new byte[sector.dataLength];
+                    if (baseline != null)
+                        Array.Copy(baseline, sector.dataStartIndex, oldData, 0, sector.dataLength);
+                    else
+                        Array.Copy(contents, sector.dataStartIndex, oldData, 0, sector.dataLength);
+
+                    //Refresh the sector's data checksum in place, so what is written
+                    //back - and what stays in memory - is self-consistent.
+                    UpdateSectorDataChecksum(sector);
+                    hasChanges = true;
+
+                    var newData = new byte[sector.dataLength];
+                    Array.Copy(contents, sector.dataStartIndex, newData, 0, sector.dataLength);
+
+                    if (SectorChangeLog.Enabled)
+                        SectorChangeLog.Write(driveNumber, sector, oldData, newData, fileName);
+
+                    if (autosaveStream != null)
+                    {
+                        //The whole record - header, gap and both checksum bytes - goes
+                        //back, at the offset the sector occupies in the file: the file
+                        //and the contents array are the same image, byte for byte.
+                        autosaveStream.Seek(sector.startIndex, SeekOrigin.Begin);
+                        autosaveStream.Write(contents, sector.startIndex, recordEnd - sector.startIndex);
+                        autosaveStream.Flush();
+                    }
+
+                    //This sector is now the state the next burst starts from.
+                    if (baseline != null)
+                        Array.Copy(contents, sector.startIndex, baseline, sector.startIndex, recordEnd - sector.startIndex);
+                }
+            }
+        }
+
         public void SaveDiskImage(string fileName )
         {
-            File.WriteAllBytes(fileName, contents);
-            this.fileName = fileName;
+            lock (fileLock)
+            {
+                //An explicit save keeps autosave armed, now against the file just saved.
+                var autosaveWasOn = autosaveStream != null;
+                CloseAutosaveStream();
+
+                //The whole image is written to a temp file and swapped in atomically, so
+                //a failure part-way through cannot leave the image file half-written.
+                var tempPath = fileName + ".tmp";
+                using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+                {
+                    stream.Write(contents, 0, contents.Length);
+                }
+                if (File.Exists(fileName))
+                    File.Replace(tempPath, fileName, null);
+                else
+                    File.Move(tempPath, fileName);
+
+                this.fileName = fileName;
+                hasChanges = false;
+                //Everything in contents is now in the file: the baseline for the
+                //journal's "old" side is the image as just saved.
+                baseline = (byte[])contents.Clone();
+
+                if (autosaveWasOn)
+                    autosaveStream = OpenForWrite(fileName);
+            }
         }
         public void ReformatAndSaveDiskImage(string fileName)
         {
-            var newDisk = new Disk(FindSoftSectors());
-            newDisk.SaveDiskImage(fileName);
+            //Rebuild the image from the sectors that have valid headers, save it - and
+            //bring this disk's own contents along, so that per-sector persistence and
+            //any later save do not quietly undo the reformat.
+            var rebuilt = new Disk(FindSoftSectors());
+            rebuilt.SaveDiskImage(fileName);
+
+            lock (fileLock)
+            {
+                var autosaveWasOn = autosaveStream != null;
+                CloseAutosaveStream();
+
+                var newContents = new byte[contents.Length];
+                var rebuiltContents = rebuilt.GetContents(0, rebuilt.Length);
+                Array.Copy(rebuiltContents, 0, newContents, 0, Math.Min(rebuiltContents.Length, newContents.Length));
+                SetContents(0, newContents);
+                hasChanges = false;
+                this.fileName = fileName;
+
+                if (autosaveWasOn)
+                    autosaveStream = OpenForWrite(fileName);
+            }
         }
 
         public struct Sector
@@ -174,7 +550,7 @@ namespace VzEmulator.Peripherals
             public int length;
             internal byte[] data;
         }
-        public IEnumerable<Sector> FindSoftSectors(bool ignoreCheckSumErrors=false,int start=0,int? end = null)
+        public IEnumerable<Sector> FindSoftSectors(bool ignoreCheckSumErrors=false,int start=0,int? end = null, bool quiet = false)
         {
             //search contents array for sector IDAMs
             //IDAM: 0xFE,0xE7,0x18,0xC3,Track No, Sector No, checksum
@@ -189,6 +565,10 @@ namespace VzEmulator.Peripherals
             //search for GAP1, IDAM and GAP2 in contents array
             for (int i=startPos;i<=endPos;i++)
             {
+                //A sector is read as GAP1, IDAM, GAP2, 128 data bytes and a data checksum, so a
+                //start this close to the end of the image would read past it.
+                if (i + 159 > endPos)
+                    break;
                 bool gap1Found = false;
                 int gap1Lenth=14;//default
                 if (!(contents[i] == 0x80)) continue;
@@ -264,19 +644,19 @@ namespace VzEmulator.Peripherals
 
                                     i += sector.length;
                                 }
-                                else
+                                else if (!quiet)
                                 {
                                     Console.WriteLine($"Data Checksum fail. Track:{trackNo} Sector:{sectorNo} Expected Checksum: {expectedDataChecksum:X4}, Actual Checksum: {actualDataChecksum:X4}");
                                 }
                             }
                             if (gap2Found) break;
                         }
-                        if (!gap2Found)
+                        if (!gap2Found && !quiet)
                         {
                             Console.WriteLine($"GAP2 fail. Track:{trackNo} Sector:{sectorNo}");
 
                         }
-                    } else
+                    } else if (!quiet)
                     {
                         Console.WriteLine($"IDAM Checksum fail. Track:{trackNo} Sector:{sectorNo} Checksum:{checksum} Calculated:{calculatedChecksum}");
                     }
@@ -286,14 +666,29 @@ namespace VzEmulator.Peripherals
             return sectors;
         }
 
-        byte[] IMemoryAccessor.GetContents(int startAddress, int length)
+        public byte[] GetContents(int startAddress, int length)
         {
-            throw new NotImplementedException();
+            if (startAddress < 0) startAddress = 0;
+            var count = Math.Min(length, contents.Length - startAddress);
+            var result = new byte[length];
+            for (int i = 0; i < count; i++)
+                result[i] = contents[startAddress + i];
+            return result;
         }
 
-        void IMemoryAccessor.SetContents(int startAddress, byte[] contents, int startIndex, int? length)
+        public void SetContents(int startAddress, byte[] contents, int startIndex = 0, int? length = null)
         {
-            throw new NotImplementedException();
+            int count = length ?? contents.Length - startIndex;
+            if (startAddress + count > this.contents.Length)
+                count = this.contents.Length - startAddress;
+            for (int i = 0; i < count; i++)
+            {
+                this.contents[startAddress + i] = contents[startIndex + i];
+            }
+            hasChanges = true;
+            //A wholesale copy of the image - the reformat resync, a bulk paste - leaves
+            //the journal's baseline matching whatever was just put in.
+            baseline = (byte[])contents.Clone();
         }
     }
 }

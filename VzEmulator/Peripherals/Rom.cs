@@ -10,7 +10,19 @@ namespace VzEmulator.Peripherals
     class Rom : IPeripheral
     {
         public Tuple<ushort, ushort> PortRange => null;
-        public Tuple<ushort, ushort> MemoryRange { get; } = new Tuple<ushort, ushort>(0, VzConstants.TopOfRom);
+        //The three ROM sockets, for the write gate below: 0 = main (0x0000-0x3FFF), 1 = DOS
+        //(0x4000-0x5FFF), 2 = extra (0x6000-0x67FF). A populated socket blocks writes, but a
+        //region marked writable lets them through - the ROM bytes live in the memory array
+        //(reads never come through this device), so a write that lands there is seen by the
+        //cpu immediately, which is what makes a region editable for development.
+        private readonly bool[] regionWritable = { false, false, false };
+
+        public Tuple<ushort, ushort> MemoryRange => new Tuple<ushort, ushort>(0, VzConstants.RomExtraEnd);
+
+        public void SetRomRegionWritable(int region, bool writable)
+        {
+            regionWritable[region] = writable;
+        }
 
         public bool DebugEnabled { get => throw new NotImplementedException(); set => throw new NotImplementedException(); }
         byte csave = 0xf4;
@@ -50,10 +62,14 @@ namespace VzEmulator.Peripherals
             //}
         }
          
-        //Block write if in memory range
+        //Block the write unless it lands in a socket region that is marked writable, or
+        //outside every socket - areas beyond 0x67FF are ordinary RAM.
         public bool HandleMemoryWrite(ushort address, byte value)
         {
-            return (MemoryRange.Item1 <= address & address <= MemoryRange.Item2);
+            if (address > VzConstants.RomExtraEnd)
+                return false;
+            var region = address < RomSlots.DosStart ? 0 : address < RomSlots.ExtraStart ? 1 : 2;
+            return !regionWritable[region];
         }
 
         public byte? HandlePortRead(ushort address)

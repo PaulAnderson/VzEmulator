@@ -151,20 +151,25 @@ namespace VzEmulator.Screen
             }
         }
 
+        //The screen as text, one row per line, faithful to the grid: no trimming, no collapsing of
+        //blank rows. What a caller wants to do with the shape of that - drop the trailing spaces a
+        //full row of blanks leaves, or drop the empty rows at the top - is the caller's decision.
         public string GetText()
         {
 
             var sb = new StringBuilder();
             var offset = 0;
-            for (var y = 0; y < 16; y++)
+            //The screen's own geometry, not the machine's: this reads back whatever the renderer was
+            //handed, and the debugger asks for a wider one.
+            for (var y = 0; y < ScreenSizeY; y++)
             {
-                for (var x = 0; x < 32; x++)
+                for (var x = 0; x < ScreenSizeX; x++)
                 {
                     //get value
                     ushort pos;
                     unchecked
                     {
-                        pos = (ushort)(offset + y * 32 + x);
+                        pos = (ushort)(offset + y * ScreenSizeX + x);
                     }
                     var value = _Memory[_VideoMemoryStartAddress + pos];
 
@@ -179,7 +184,11 @@ namespace VzEmulator.Screen
                     {
                         sb.Append('#');
                     }
+                    else
                     {
+                        //Anything the two branches above did not produce a character for - a raw
+                        //display code outside the printable range - reads back as a space rather than
+                        //as nothing, so the row keeps its width.
                         sb.Append(' ');
                     }
                 }

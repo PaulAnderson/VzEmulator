@@ -34,6 +34,11 @@
             this.txtSearch = new System.Windows.Forms.TextBox();
             this.txtStartAddress = new System.Windows.Forms.TextBox();
             this.label1 = new System.Windows.Forms.Label();
+            this.label2 = new System.Windows.Forms.Label();
+            this.txtLabelAddress = new System.Windows.Forms.TextBox();
+            this.txtLabelName = new System.Windows.Forms.TextBox();
+            this.btnRename = new System.Windows.Forms.Button();
+            this.chkFollow = new System.Windows.Forms.CheckBox();
             this.pictureBox1 = new System.Windows.Forms.PictureBox();
             this.pnlTop.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
@@ -47,6 +52,11 @@
             this.pnlTop.Controls.Add(this.txtSearch);
             this.pnlTop.Controls.Add(this.txtStartAddress);
             this.pnlTop.Controls.Add(this.label1);
+            this.pnlTop.Controls.Add(this.label2);
+            this.pnlTop.Controls.Add(this.txtLabelAddress);
+            this.pnlTop.Controls.Add(this.txtLabelName);
+            this.pnlTop.Controls.Add(this.btnRename);
+            this.pnlTop.Controls.Add(this.chkFollow);
             this.pnlTop.Dock = System.Windows.Forms.DockStyle.Top;
             this.pnlTop.Location = new System.Drawing.Point(0, 0);
             this.pnlTop.Name = "pnlTop";
@@ -107,9 +117,73 @@
             this.label1.Size = new System.Drawing.Size(178, 24);
             this.label1.TabIndex = 2;
             this.label1.Text = "Start Location";
-            // 
+            //
+            //The label controls are for the code view, which is the only mode that has addresses to
+            //name. They are made visible by the code view's constructor rather than here, so the
+            //byte view's bar looks exactly as it did.
+            //
+            //label2
+            //
+            this.label2.AutoSize = true;
+            this.label2.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.label2.Location = new System.Drawing.Point(840, 9);
+            this.label2.Margin = new System.Windows.Forms.Padding(3, 3, 3, 5);
+            this.label2.Name = "label2";
+            this.label2.Size = new System.Drawing.Size(52, 24);
+            this.label2.TabIndex = 2;
+            this.label2.Text = "Label";
+            this.label2.Visible = false;
+            //
+            //txtLabelAddress
+            //
+            this.txtLabelAddress.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(128)))), ((int)(((byte)(255)))), ((int)(((byte)(128)))));
+            this.txtLabelAddress.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.txtLabelAddress.Location = new System.Drawing.Point(920, 8);
+            this.txtLabelAddress.Name = "txtLabelAddress";
+            this.txtLabelAddress.Size = new System.Drawing.Size(88, 31);
+            this.txtLabelAddress.TabIndex = 12;
+            this.txtLabelAddress.Text = "0X0000";
+            this.txtLabelAddress.Validating += new System.ComponentModel.CancelEventHandler(this.txtStartAddress_Validating);
+            //
+            //txtLabelName
+            //
+            this.txtLabelName.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(128)))), ((int)(((byte)(255)))), ((int)(((byte)(128)))));
+            this.txtLabelName.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.txtLabelName.Location = new System.Drawing.Point(1016, 8);
+            this.txtLabelName.Name = "txtLabelName";
+            this.txtLabelName.Size = new System.Drawing.Size(120, 31);
+            this.txtLabelName.TabIndex = 12;
+            //
+            //btnRename
+            //
+            this.btnRename.Location = new System.Drawing.Point(1144, 9);
+            this.btnRename.Name = "btnRename";
+            this.btnRename.Size = new System.Drawing.Size(81, 34);
+            this.btnRename.TabIndex = 13;
+            this.btnRename.Text = "Rename";
+            this.btnRename.UseVisualStyleBackColor = true;
+            this.btnRename.Visible = false;
+            this.btnRename.Click += new System.EventHandler(this.btnRename_Click);
+            //
+            //chkFollow
+            //
+            //Belongs to the code view, which is the only mode that is handed a machine to follow,
+            //so like the label controls it starts hidden and the code view shows it. Un-ticking it
+            //is also how the view says it has stopped following because the user scrolled.
+            //
+            this.chkFollow.AutoSize = true;
+            this.chkFollow.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.chkFollow.Location = new System.Drawing.Point(300, 12);
+            this.chkFollow.Name = "chkFollow";
+            this.chkFollow.Size = new System.Drawing.Size(196, 24);
+            this.chkFollow.TabIndex = 14;
+            this.chkFollow.Text = "Follow the machine";
+            this.chkFollow.UseVisualStyleBackColor = true;
+            this.chkFollow.Visible = false;
+            this.chkFollow.CheckedChanged += new System.EventHandler(this.chkFollow_CheckedChanged);
+            //
             // pictureBox1
-            // 
+            //
             this.pictureBox1.BackColor = System.Drawing.Color.Green;
             this.pictureBox1.Dock = System.Windows.Forms.DockStyle.Fill;
             this.pictureBox1.Location = new System.Drawing.Point(0, 46);
@@ -149,5 +223,10 @@
         private System.Windows.Forms.Button btnClear;
         private System.Windows.Forms.Button btnSearch;
         private System.Windows.Forms.TextBox txtSearch;
+        private System.Windows.Forms.Label label2;
+        private System.Windows.Forms.TextBox txtLabelAddress;
+        private System.Windows.Forms.TextBox txtLabelName;
+        private System.Windows.Forms.Button btnRename;
+        private System.Windows.Forms.CheckBox chkFollow;
     }
 }

@@ -74,10 +74,95 @@ namespace VzEmulator
             toolStripStatusLabel1.Text = "";
             toolStripStatusLabel2.Text = "";
 
+            //The menu reflects the persisted preferences, and the closing prompt is
+            //subscribed here rather than in the designer to keep designer churn down.
+            autosaveDiskWritesToolStripMenuItem.Checked = EmulatorSettings.AutosaveDisks;
+            logSectorChangesToolStripMenuItem.Checked = EmulatorSettings.LogSectorChanges;
+            FormClosing += frmMain_FormClosing;
+
             var statusUpdater = new StatusUpdater(toolStripStatusLabel1);
             Presenter.AttachDriveWatcher(statusUpdater);
 
             StartEmulation();
+        }
+
+        private void autosaveDiskWritesToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            EmulatorSettings.AutosaveDisks = autosaveDiskWritesToolStripMenuItem.Checked;
+            //Affects every mounted image that has a file to write back to; one mounted
+            //without a file is simply skipped.
+            Presenter.SetAutosave(autosaveDiskWritesToolStripMenuItem.Checked);
+            Toast(autosaveDiskWritesToolStripMenuItem.Checked ? "Autosave enabled: sector writes go back to each disk's file" : "Autosave disabled: disks are saved by hand");
+        }
+
+        private void logSectorChangesToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            EmulatorSettings.LogSectorChanges = logSectorChangesToolStripMenuItem.Checked;
+            Toast(logSectorChangesToolStripMenuItem.Checked ? "Sector change logging on" : "Sector change logging off");
+        }
+
+        private void chooseSectorLogFileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var dlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "log", Filter = "Log files (*.log)|*.log|All files (*.*)|*.*" };
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            EmulatorSettings.SectorLogPath = dlg.FileName;
+            Toast($"Sector changes will be logged to {dlg.FileName}");
+        }
+
+        //An unsaved disk is lost without a word unless the user says otherwise: before the
+        //window closes, every dirty drive gets its question. A drive with a file of its own
+        //is offered a save back to it; a drive without one gets a Save as. A save the user
+        //declines or that fails cancels the close rather than quietly losing the disk.
+        private void frmMain_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            for (var driveNo = 1; driveNo <= 2; driveNo++)
+            {
+                if (!Presenter.HasUnsavedChanges(driveNo)) continue;
+
+                var fileName = Presenter.ImageFileName(driveNo);
+                var question = $"Drive {driveNo} has changes that are not on disk yet.";
+                if (fileName != null)
+                    question += $"\n\nSave them to {Path.GetFileName(fileName)}?";
+                var answer = MessageBox.Show(
+                    this,
+                    question,
+                    "Unsaved disk changes",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning);
+                if (answer == DialogResult.Cancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (answer != DialogResult.Yes) continue; //discard: the other drive still gets its say
+
+                try
+                {
+                    if (fileName == null)
+                    {
+                        var saveDlg = new SaveFileDialog()
+                        {
+                            AddExtension = true,
+                            DefaultExt = "dsk",
+                            Filter = "Disk images (*.dsk)|*.dsk",
+                            FileName = $"Disk {driveNo} image.dsk"
+                        };
+                        if (saveDlg.ShowDialog(this) != DialogResult.OK)
+                        {
+                            e.Cancel = true;
+                            return;
+                        }
+                        fileName = saveDlg.FileName;
+                    }
+                    Presenter.SaveDiskImage(fileName, driveNo);
+                }
+                catch (Exception ex)
+                {
+                    Toast($"Could not save disk in drive {driveNo}: {ex.Message}");
+                    e.Cancel = true;
+                    return;
+                }
+            }
         }
 
         private void Form1_KeyDown(object sender, KeyEventArgs e)
@@ -197,35 +282,250 @@ namespace VzEmulator
 
         private void openDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            OpenDiskImage(1);
+        }
+
+        private void openDiskImageInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            OpenDiskImage(2);
+        }
+
+        //The mount itself reports what happened in a line - whether the image will
+        //autosave to its own file now or must be saved by hand - so the status bar just
+        //carries whatever it said.
+        private void OpenDiskImage(int driveNo)
+        {
             var openFileDialog = new OpenFileDialog();
-            if (openFileDialog.ShowDialog() == DialogResult.OK)
-            {
-                Presenter.LoadDiskImage(openFileDialog.FileName);
-                var fileName = Path.GetFileName(openFileDialog.FileName);
-                toolStripStatusLabel1.Text = $"Opened Disk image {fileName} for in-memory editing. It must be saved to persist changes.";
-            }
+            if (openFileDialog.ShowDialog() != DialogResult.OK) return;
+
+            var status = Presenter.LoadDiskImage(openFileDialog.FileName, driveNo);
+            if (status != null)
+                toolStripStatusLabel1.Text = status;
         }
 
         private void saveDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            SaveDiskImage(1);
+        }
+
+        private void saveDiskImageInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            SaveDiskImage(2);
+        }
+
+        private void SaveDiskImage(int driveNo)
+        {
             var saveFileDialog = new SaveFileDialog();
             if (saveFileDialog.ShowDialog() == DialogResult.OK)
             {
-                Presenter.SaveDiskImage(saveFileDialog.FileName);
+                Presenter.SaveDiskImage(saveFileDialog.FileName, driveNo);
                 var fileName = Path.GetFileName(saveFileDialog.FileName);
-                toolStripStatusLabel1.Text = $"Saved Disk image {fileName}";
+                var status = $"Saved Disk image {fileName} in drive {driveNo}";
+                //The save hands the medium its autosave target, so say so - the same
+                //promise the message on opening a file makes.
+                if (Presenter.Drive.IsAutosaveArmed(driveNo - 1))
+                    status += ". Autosave is on - completed sector writes go straight back to the file.";
+                toolStripStatusLabel1.Text = status;
             }
         }
 
+        private void mountFolderAsDiskInDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            MountFolderAsDisk(1);
+        }
+
+        private void mountFolderAsDiskInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            MountFolderAsDisk(2);
+        }
+
+        private void MountFolderAsDisk(int driveNo)
+        {
+            var fbd = new FolderBrowserDialog();
+            if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+            var mount = Presenter.MountFolderAsDisk(fbd.SelectedPath, driveNo);
+            toolStripStatusLabel1.Text = $"Mounted {mount.Mounted.Count} file(s) from {fbd.SelectedPath} as a disk image in drive {driveNo}";
+            var summary = $"{mount.Mounted.Count} file(s) mounted.";
+            if (mount.Skipped.Count > 0)
+                summary += "\n\nNot mounted:\n" + string.Join("\n", mount.Skipped);
+            MessageBox.Show(this, summary, "Mount Folder as Disk");
+        }
+
         private void reformatDiskSectorsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            ReformatAndSave(1);
+        }
+
+        private void reformatDiskSectorsInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            ReformatAndSave(2);
+        }
+
+        private void ReformatAndSave(int driveNo)
         {
             //convert disk to standard track length, write sector data with regenerated headers
             var saveFileDialog = new SaveFileDialog();
             if (saveFileDialog.ShowDialog() == DialogResult.OK)
             {
-                Presenter.SaveDiskImage(saveFileDialog.FileName, reFormat: true);
+                Presenter.SaveDiskImage(saveFileDialog.FileName, driveNo, reFormat: true);
                 var fileName = Path.GetFileName(saveFileDialog.FileName);
-                toolStripStatusLabel1.Text = $"Saved {fileName} in stardard sector format";
+                var status = $"Saved {fileName} in stardard sector format";
+                //A reformat-save arms autosave just like a plain save does.
+                if (Presenter.Drive.IsAutosaveArmed(driveNo - 1))
+                    status += ". Autosave is on - completed sector writes go straight back to the file.";
+                toolStripStatusLabel1.Text = status;
+            }
+        }
+
+        private void convertDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            ConvertDiskImage(writePartial: false);
+        }
+
+        private void convertDiskImagePartialToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The same conversion, for a capture that is not a complete disk: the sectors that
+            //were found are written and what was dropped is listed.
+            ConvertDiskImage(writePartial: true);
+        }
+
+        private void ConvertDiskImage(bool writePartial)
+        {
+            //A flux capture and a disk image describe the same disk, so either can be written
+            //from the other; the direction is read from the file chosen.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            var saveDlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (saveDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                //A capture taken with both heads holds two surfaces, and a disk image has one.
+                //A two-sided capture holds two surfaces; a disk image holds one.
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
+            try
+            {
+                toolStripStatusLabel1.Text = Presenter.ConvertDiskImage(openDlg.FileName, saveDlg.FileName, writePartial, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void extractVzProgramsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The same programs a disk holds, read back the way disktools/vzdsk2vz.py does:
+            //every directory entry becomes a .vz file with a standard header.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            var folderDlg = new FolderBrowserDialog();
+            if (folderDlg.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
+            try
+            {
+                toolStripStatusLabel1.Text = Presenter.ExtractVzPrograms(openDlg.FileName, folderDlg.SelectedPath, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void reinterleaveDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The standalone re-interleave: an existing image, flat or stock, rearranged so
+            //each track's slot k holds the sector the chosen order names. The form picks
+            //the file, the order and the output itself.
+            using (var form = new frmReinterleaveDiskImage())
+            {
+                form.ShowDialog(this);
+            }
+        }
+
+        private void browseDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse and edit a disk image file: preview files, extract them, add and remove
+            //programs. The browser opens in file mode, where SaveAs writes the image back out.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
+            try
+            {
+                Presenter.OpenDiskBrowser(openDlg.FileName, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void browseDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse the disk mounted in drive 1. Changes commit immediately to the medium.
+            try
+            {
+                Presenter.ShowDiskBrowser(1);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void browseDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse the disk mounted in drive 2. Changes commit immediately to the medium.
+            try
+            {
+                Presenter.ShowDiskBrowser(2);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
             }
         }
 
@@ -300,6 +600,26 @@ namespace VzEmulator
             Presenter.EnableTrace(_isTrace);
         }
 
+        private void showExecutionProfileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowExecutionProfile();
+        }
+
+        private void resetExecutionProfileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ResetExecutionProfile();
+        }
+
+        private void showMachineCodeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowMachineCode();
+        }
+
+        private void showHottestMachineCodeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowHottestMachineCode();
+        }
+
         private void showRegistersToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.DebugRegisters();
@@ -311,6 +631,21 @@ namespace VzEmulator
         private void editDiskToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.EditDisk(1);
+        }
+
+        private void diskLayoutToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(1);
+        }
+
+        private void diskLayoutInDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(1);
+        }
+
+        private void diskLayoutInDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowDiskLayout(2);
         }
         private void inDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
         {
@@ -376,6 +711,7 @@ namespace VzEmulator
         private void diskStatusToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var frm = new frmDriveWatcher();
+            frm.Presenter = Presenter;
             Presenter.AttachDriveWatcher(frm);
             frm.Show();
         }
@@ -429,6 +765,15 @@ namespace VzEmulator
             //todo general function to enable/disable peripherals
         }
 
+        private void romsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var frm = new frmRomSlots();
+            frm.Presenter = Presenter;
+            frm.DosRomMenuItem = dosRomToolStripMenuItem;
+            frm.StatusCallback = Toast;
+            frm.Show();
+        }
+
         private void pOKE307770ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.SetMemory(30777, new Byte[] { 0 });
@@ -480,7 +825,7 @@ namespace VzEmulator
             //User can browse to a folder, and preview all support files in that folder
             //Option to create thumbnails?
             //.vz files, .wav files?, disk images, rom files, memory images
-            //todo virtual disk support - mount folder of .vz as disk image
+            //done - F10: folder of .vz mounts as a disk via "Mount Folder as Disk..." (File menu) or the Mount as disk button in frmFolderView
 
             //Im thinking 2 panes - folder browse, and selected folder view, with a thumbnail and info for each file in a repeating tile
             //Filename, size, date, type (MC/Basic/Other), thumbnail, preview button, open button
@@ -501,7 +846,7 @@ namespace VzEmulator
             return;
 
             string dosRomFileName = "Roms/VZDOS.ROM";
-            string romFilename = "Roms/VZ300.ROM";
+            string romFilename = "Roms/VZ300_PaulDos.ROM";
 
             var openFileDialog = new OpenFileDialog();
             if (openFileDialog.ShowDialog() != DialogResult.OK)
@@ -551,6 +896,23 @@ namespace VzEmulator
 
             //Copy to clipboard
             Clipboard.SetText(screenText);
+        }
+
+        //The same text the clipboard gets, to a file instead, so a listing can be kept or diffed.
+        //The machine keeps running: the screen is read where it is, rather than by pausing it.
+        private void saveTextFileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var dlg = new SaveFileDialog() { AddExtension = true, DefaultExt = "txt", Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*" };
+            if (dlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            var screenText = Presenter.GetScreenText();
+            File.WriteAllText(dlg.FileName, screenText);
+
+            var fileName = Path.GetFileName(dlg.FileName);
+            toolStripStatusLabel1.Text = $"Saved screen text {fileName}";
         }
 
         private void copyImageToolStripMenuItem_Click(object sender, EventArgs e)

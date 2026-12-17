@@ -68,33 +68,54 @@ namespace VzEmulator.Screen
                 gr.InterpolationMode = InterpolationMode.NearestNeighbor;
             }
 
-            var margin = 16;
             float scalex;
             float scaley;
-            int destx = 0, desty = 0, srcx = 0, srcy = 0;
-
-            var destWidth = gr.ClipBounds.Width - margin * 2;
-            var destHeight = gr.ClipBounds.Height - margin * 2;
-
-            scalex = destWidth / Width;
-            if (UseFixedScale && scalex > 1) scalex = (int)scalex;
-            scaley = scalex * aspectRatio;
-
-            if (Height * scaley > destHeight)
-            {
-                scaley = destHeight / Height;
-                if (UseFixedScale && scaley > 1) scaley = (int)scaley;
-                scalex = scaley / aspectRatio;
-            }
+            ScaleToFill(gr.ClipBounds.Width, gr.ClipBounds.Height, aspectRatio, out scalex, out scaley);
 
             if (scalex < 1 || scaley < 1) gr.InterpolationMode = InterpolationMode.HighQualityBilinear; //force smoothing if scaled down
 
-            var srcRect = new Rectangle(srcx, srcy, Width, Height);
-            var destRect = new Rectangle(destx + margin, desty + margin, (int)(Width * scalex), (int)(Height * scaley));
+            var srcRect = new Rectangle(0, 0, Width, Height);
+            var destRect = new Rectangle(Margin, Margin, (int)(Width * scalex), (int)(Height * scaley));
             var destPoints = ToPoints(destRect);
 
             gr.DrawImage(graphicsBitmap.Bitmap, destPoints, srcRect, GraphicsUnit.Pixel, ImageAttributes);
 
+        }
+
+        //The border the screen is drawn inside. Everything on screen sits inside it, so a click
+        //has to be measured from here rather than from the corner of the control.
+        public const int Margin = 16;
+
+        //The rectangle the screen occupies, given the size of the control it is painted into.
+        //CopyGraphicsBitmap draws through this, and anything that needs to turn a click back into
+        //a cell asks for the same thing, because the same arithmetic kept twice is how a click
+        //starts landing on the wrong row.
+        public Rectangle RenderedArea(int clipWidth, int clipHeight)
+        {
+            var scalex = 0f;
+            var scaley = 0f;
+            ScaleToFill(clipWidth, clipHeight, AspectRatio, out scalex, out scaley);
+            return new Rectangle(Margin, Margin, (int)(Width * scalex), (int)(Height * scaley));
+        }
+
+        //How large a cell is drawn at. The screen fills as much of the control as it can, but a
+        //fixed scale keeps whole numbers so the glyphs stay crisp instead of being resampled.
+        private void ScaleToFill(float clipWidth, float clipHeight, float aspectRatio,
+                                 out float scaleX, out float scaleY)
+        {
+            var availableWidth = clipWidth - Margin * 2;
+            var availableHeight = clipHeight - Margin * 2;
+
+            scaleX = availableWidth / Width;
+            if (UseFixedScale && scaleX > 1) scaleX = (int)scaleX;
+            scaleY = scaleX * aspectRatio;
+
+            if (Height * scaleY > availableHeight)
+            {
+                scaleY = availableHeight / Height;
+                if (UseFixedScale && scaleY > 1) scaleY = (int)scaleY;
+                scaleX = scaleY / aspectRatio;
+            }
         }
 
         protected PointF[] ToPoints(Rectangle rectangle)

@@ -22,6 +22,10 @@ using System.Runtime.InteropServices;
 // The following GUID is for the ID of the typelib if this project is exposed to COM
 [assembly: Guid("bcd68f33-69ef-4b3f-9155-b20786f52614")]
 
+// The headless command line disassembler (VzDisasm) drives the machine the same way the GUI
+// does; it needs the internal MachineRunner entry points but the assembly is unsigned.
+[assembly: InternalsVisibleTo("VzDisasm")]
+
 // Version information for an assembly consists of the following four values:
 //
 //      Major Version

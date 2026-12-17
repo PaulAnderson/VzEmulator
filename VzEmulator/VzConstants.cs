@@ -25,6 +25,8 @@ namespace VzEmulator
         internal const ushort VideoRamSize = 0x7FF;
 
         internal const ushort TopOfRom = 0x5FFF;
+        internal const ushort RomExtraStart = 0x6000;
+        internal const ushort RomExtraEnd = 0x67FF;
 
 
         internal const byte FileTypeBasic = 0xF0;
