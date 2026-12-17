@@ -7,7 +7,6 @@ using System.Text;
 using System.Windows.Forms;
 using VzEmulator.Debug;
 using VzEmulator.Screen;
-using VzEmulator.Screen.Crt;
 
 namespace VzEmulator
 {
@@ -837,9 +836,8 @@ namespace VzEmulator
             //A curving CRT profile insets the picture inside the rectangle it is scaled into,
             //so the profile goes along for the ride and the mapping shrinks with it; bypassed
             //filters draw full-bleed, so bypass asks for Off.
-            var profile = _painter.CrtBypass ? CrtProfile.Off : _painter.CrtProfile;
             var rect = _painter.TextModeRenderer.RenderedArea(pictureBox1.ClientSize.Width,
-                pictureBox1.ClientSize.Height, profile);
+                pictureBox1.ClientSize.Height);
             if (rect.Width < 1 || rect.Height < 1)
                 return false;
 
