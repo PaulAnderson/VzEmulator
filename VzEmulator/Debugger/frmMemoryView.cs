@@ -45,6 +45,10 @@ namespace VzEmulator
         bool wrapAround = true;
         int maxAddress = 0x10000;
 
+        bool _decodedMode;
+
+        bool[] _printableFlags = new bool[RowLength * Lines];
+
         //Code mode shows instructions instead of bytes, from the start address to this one
         //inclusive. It has no cursor: the rows are instructions and not addresses, so an arrow key
         //has nothing to move along.
@@ -188,6 +192,12 @@ namespace VzEmulator
                     FollowTimer.Tick += (v, a) => FollowMachine();
                 }
             }
+            else
+            {
+                chkDecoded.Visible = true;
+                _decodedMode = EmulatorSettings.MemoryViewDecodedMode;
+                chkDecoded.Checked = _decodedMode;
+            }
 
             ReadAddrFromTextBox();
 
@@ -257,6 +267,21 @@ namespace VzEmulator
 
             _screen.ClearMarks();
 
+            _annotator.PointerResults.Clear();
+            _annotator.StringResults.Clear();
+
+            if (_decodedMode)
+            {
+                MemUtils.MarkPrintableRuns(EditingMemory, startAddr, RowLength * Lines, _printableFlags);
+
+                for (var line = 0; line < Lines; line++)
+                {
+                    DrawDecodedRow(line, blockAddr);
+                    blockAddr += (ushort)RowLength;
+                }
+                return;
+            }
+
             for (var line = 0; line < Lines; line++ )
             {
                 var blockAddrChars = 4;
@@ -294,6 +319,61 @@ namespace VzEmulator
                     if (value == 20) _screen.WriteCell(line, HexColumn + i * 3 + 2, ((byte)'*') + 0x40);
                 }
                 blockAddr += (ushort)RowLength;
+            }
+        }
+
+        private void DrawDecodedRow(int line, int blockAddr)
+        {
+            var blockAddrChars = 4;
+            if (blockAddr > 0xFFFF) blockAddrChars = 5;
+            var blockAddrStr = string.Format($"{{0:X{blockAddrChars}}}", blockAddr);
+
+            _screen.WriteString(line, 0, "     ", true);
+            _screen.WriteString(line, 0, blockAddrStr, true);
+
+            var windowStart = line * RowLength;
+
+            for (var slot = 0; slot < RowLength / 2; slot++)
+            {
+                var word = MemUtils.WordAt(EditingMemory, blockAddr + slot * 2);
+                var at = HexColumn + slot * 5;
+
+                var isCursorWord = cursorLocation >= 0 && cursorLocation / 2 == slot;
+                var colour = !(isCursorWord & cursorBlink & (this.ActiveControl == null));
+
+                _screen.WriteString(line, at, word.ToString("X4") + " ", colour);
+                if (MemUtils.IsPointerCandidate(word, EditingMemory.Size, blockAddr))
+                    _screen.Mark(line, at, 4, _annotator.PointerResults);
+            }
+
+            _screen.WriteString(line, 25, "      ", true);
+            _screen.WriteString(line, 40, "        ", true);
+
+            for (var i = 0; i < RowLength; i++)
+            {
+                var value = EditingMemory[blockAddr + i];
+                var isCursorByte = cursorLocation == windowStart + i;
+                var colour = !(isCursorByte & cursorBlink & (this.ActiveControl == null));
+
+                var shown = MemUtils.IsPrintable(value) ? value : (byte)'.';
+                _screen.WriteCell(line, CharColumn + i, CharacterScreen.Encode(shown, colour));
+
+                if (_printableFlags[windowStart + i])
+                    _screen.Mark(line, CharColumn + i, 1, _annotator.StringResults);
+
+                if (SearchResults.Contains(blockAddr + i))
+                {
+                    _screen.Mark(line, HexColumn + (i / 2) * 5 + (i % 2) * 2, 2);
+                    _screen.MarkCell(line, CharColumn + i);
+                }
+            }
+
+            if (cursorNibbleLocation > 0)
+            {
+                var i = cursorLocation - windowStart;
+                if (i >= 0 && i < RowLength)
+                    _screen.WriteString(line, HexColumn + (i / 2) * 5 + (i % 2) * 2,
+                        string.Format("{0:X1}", cursorNibbleValue >> 4), true);
             }
         }
 
@@ -546,6 +626,30 @@ namespace VzEmulator
             SetFollowing(chkFollow.Checked);
         }
 
+        //The decoded layout on or off, from either the box or Ctrl+D. The box and the flag are
+        //kept in step by hand, guarded by the early-out, so neither path can bounce the other.
+        private void SetDecodedMode(bool decoded)
+        {
+            if (_decodedMode == decoded)
+                return;
+
+            _decodedMode = decoded;
+            if (chkDecoded != null && chkDecoded.Checked != decoded)
+                chkDecoded.Checked = decoded;
+
+            EmulatorSettings.MemoryViewDecodedMode = decoded;
+
+            //The box keeps focus after a click, and the form's key handling returns early while
+            //a control has focus. Hand the keys back so the arrows and the nibble editing keep
+            //working straight after ticking.
+            this.ActiveControl = null;
+        }
+
+        private void chkDecoded_CheckedChanged(object sender, EventArgs e)
+        {
+            SetDecodedMode(chkDecoded.Checked);
+        }
+
         //A listing moves by screens of bytes rather than by a cursor, because there is no cursor to
         //move: the rows are instructions and not addresses.
         private void ScrollCode(Keys keyData)
@@ -656,6 +760,14 @@ namespace VzEmulator
             if (_codeMode)
             {
                 ScrollCode(e.KeyData);
+                return;
+            }
+
+            //The decoded mode toggle. 'd' is not a hex digit, so intercepting it here
+            //cannot steal an edit keystroke from the byte editor below.
+            if (e.Control && e.KeyCode == Keys.D)
+            {
+                SetDecodedMode(!_decodedMode);
                 return;
             }
 

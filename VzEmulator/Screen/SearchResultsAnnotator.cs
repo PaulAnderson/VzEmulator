@@ -19,12 +19,19 @@ namespace VzEmulator.Screen
         //else, so nothing else draws it.
         public HashSet<int> FollowResults = new HashSet<int>();
 
+        public HashSet<int> PointerResults = new HashSet<int>();
+
+        public HashSet<int> StringResults = new HashSet<int>();
+
         public void PostRender(int x, int y, int offset, int scale, byte c, Rectangle destRect, Graphics gr)
         {
-            //Two kinds of mark: what a search found, and where the machine is.
 
             if (SearchResults.Contains(offset))
                 DrawMark(gr, destRect, scale, Color.FromArgb(128, 255, 255, 50), Color.FromArgb(128, 255, 255, 200));
+            else if (PointerResults.Contains(offset))
+                DrawMark(gr, destRect, scale, Color.FromArgb(128, 90, 140, 255), Color.FromArgb(128, 255, 150, 200));
+            else if (StringResults.Contains(offset))
+                DrawMark(gr, destRect, scale, Color.FromArgb(128, 60, 200, 120), Color.FromArgb(128, 150, 255, 170));
             else if (FollowResults.Contains(offset))
                 DrawMark(gr, destRect, scale, Color.FromArgb(128, 255, 80, 255), Color.FromArgb(128, 255, 60, 220));
         }
