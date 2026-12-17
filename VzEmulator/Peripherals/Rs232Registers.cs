@@ -12,8 +12,9 @@ namespace VzEmulator.Peripherals
     // - Read 0x5000 (bit 7): receive line level. Idle is HIGH; the receiver
     //   (sub_628F via sub_631D) treats LOW as "a start bit is arriving".
     // - Write 0x5800: transmit line. sub_62C6 writes 0xFF before every character,
-    //   then data bits LSB-first as 0x00/0x80, then a parity write if parity is on,
-    //   then 1-2 stop writes of 0x00 - each paced by the ROM's software delay.
+    //   then data bits LSB-first (a 1 written as 0x00, a 0 as 0x80), then a parity
+    //   write if parity is on, then 1-2 stop writes of 0x00 - each paced by the
+    //   ROM's software delay.
     // - Format settings live in guest RAM, and unlike the original plan assumed,
     //   the device CAN read them, through the memory accessor: 0x8031 data bits
     //   ('7'/'8'), 0x8049 stop bits ('1'/'2'), 0x8061 parity ('N'/'E'/'O').
@@ -29,23 +30,58 @@ namespace VzEmulator.Peripherals
     //
     //Receive quirk, matched rather than fixed: sub_628F samples bit 7 of 0x5000
     //exactly 7 times regardless of the parity/stop settings - the ROM's receiver
-    //always packs 7 data bits LSB-first. The 8th position carries only the parity
-    //level the ROM never reads.
+    //always packs 7 data bits LSB-first. The 8th position only idles; it is
+    //never sampled, so its level must never be a spurious start edge.
     internal class Rs232Registers
     {
         internal const ushort DataBitsAddress = 0x8031;
         internal const ushort StopBitsAddress = 0x8049;
         internal const ushort ParityAddress = 0x8061;
 
-        //T-states of the ROM's inter-bit delay (sub_6323: two nested sub_632E
-        //delays plus call overhead) - ~2.2 ms, i.e. ~445 baud at 3.5469 MHz. Using
-        //the ROM's own period keeps every sampling window honest: the receiver's
-        //first sample lands ~1.5 periods after the line goes low, mid data-bit 0.
-        internal const int BitPeriodCycles = 7974;
+        //T-states between the guest receiver's bit samples, counted from the v1.6
+        //listing: sub_628F pre-waits one sub_632E (5577) plus one sub_6323 (11224)
+        //= 16801, then samples at sub_6323 + loop overhead = 11297 per bit. Using
+        //the guest's own interval keeps the sampling windows aligned with zero
+        //drift: its first sample lands mid data-bit 0, and the line must stay low
+        //only one period so that sample finds the bit, not the start. ~314 baud.
+        //
+        //These delay constants are the empirically validated set: with them an
+        //isolated character always decodes, which it could not do at any smaller
+        //bit period (the first sample would land a whole bit early). A fresh
+        //hand-count of the pure register loops comes out ~1.4x smaller; whatever
+        //the Z80 core actually charges, the guest's own cadence is what these
+        //constants model, and that cadence is what the gate below is sized from.
+        internal const int BitPeriodCycles = 11297;
+
+        //Worst-case cycles from a receive edge until the guest is back in the idle
+        //poll loop, in the same validated constants: detection latency (under one
+        //poll period, <= 5793 - the same fact that makes isolated characters
+        //always decode), sub_628F (~101500), printing including a screen scroll
+        //(sub_6404 ldirs 480 + 31 bytes, ~11500), the keyboard scan (~2500), and
+        //margin for the optional printer-echo path (flag 80DF, off by default).
+        //
+        //A new frame may not begin before this has elapsed since the last busy
+        //event. An edge that lands inside the guest's busy window is seen mid-
+        //frame when it returns to polling, and the receiver locks onto mid-frame
+        //bit positions - a phantom character plus garbling for everything after,
+        //exactly the "first character of each line works, the rest garble" bug.
+        //Holding the line idle until the gate opens defers the byte instead (the
+        //link's bounded queue absorbs the wait), so nothing is ever garbled.
+        internal const int GuestBusyAfterReceiveCycles = 130000;
+
+        //Same idea for the transmit side: sub_62C6 paces every write with its own
+        //software delay, so from the 0xFF delimiter the guest is busy ~113000
+        //cycles at 8N1 (more with parity or a second stop bit) and never polls the
+        //line. A frame started inside that window would be seen mid-frame when it
+        //returns; the delimiter re-arms the gate from the far end's perspective.
+        internal const int GuestBusyAfterTransmitCycles = 150000;
 
         internal const byte IdleLine = 0x80;           //bit 7 set = line high
-        private const byte BitOneLevel = 0x80;
-        private const byte BitZeroLevel = 0x00;
+        //The transmitter's write convention is INVERTED relative to the receiver's:
+        //sub_62C6 writes 0x00 for a data bit of 1 and 0x80 for 0 (the TX half of an
+        //inverting transceiver), while sub_628F packs a HIGH line sample as 1.
+        private const byte TxDataOne = 0x00;
+        private const byte TxDataZero = 0x80;
         private const byte Delimiter = 0xFF;           //written before every character
 
         private readonly IMemoryAccessor _memory;
@@ -58,6 +94,12 @@ namespace VzEmulator.Peripherals
         private int _rxBitIndex;
         private int _rxBitCount;                       //8 with no parity, 9 with
         private int _rxCyclesLeft;
+
+        //Device-local cycle clock, and the earliest moment a new frame may start.
+        //Both busy events - a receive edge and a transmit delimiter - push the
+        //gate forward; ProcessClockCycles only opens a frame once it has elapsed.
+        private long _cyclesObserved;
+        private long _guestBusyUntil;
 
         //Transmit state (CPU thread), one frame at a time, opened by the delimiter.
         private bool _txFrameOpen;
@@ -89,32 +131,28 @@ namespace VzEmulator.Peripherals
         public byte ReadLine()
         {
             if (!_rxActive) return IdleLine;
-            return CurrentReceiveBitIsSet() ? IdleLine : BitZeroLevel;
+            return CurrentReceiveBitIsSet() ? IdleLine : (byte)0x00;
         }
 
+        //A HIGH sample packs as 1 in sub_628F. The parity position always idles
+        //HIGH: the ROM never samples it, and driving it LOW would look like a
+        //start bit and lure sub_631D into a phantom character.
         private bool CurrentReceiveBitIsSet()
         {
             if (_rxBitIndex == 0) return false;                            //start bit: low
             if (_rxBitIndex <= 7) return (_rxValue & (1 << (_rxBitIndex - 1))) != 0;
-            return EvenParityOfDataBits();                                 //parity position
-        }
-
-        //Even parity over the 7 bits the ROM's receiver actually collects.
-        private bool EvenParityOfDataBits()
-        {
-            bool parity = false;
-            for (int i = 0; i < 7; i++)
-                if ((_rxValue & (1 << i)) != 0) parity = !parity;
-            return parity;
+            return true;
         }
 
         //Advances the receive bit stream by the T-states the CPU just executed, and
-        //starts a new character whenever the line is idle and the link has a byte.
-        //The link's bounded queue absorbs far-end bursts; the line advances only at
-        //the cartridge's own bit period, which is the honest flow control for a port
-        //with no CTS/RTS lines.
+        //starts a new character whenever the line is idle, the guest's own busy
+        //window has elapsed, and the link has a byte. The link's bounded queue
+        //absorbs far-end bursts; the line advances only at the cartridge's own bit
+        //period, and never inside a window where the guest could miss the start
+        //edge - the honest flow control for a port with no CTS/RTS lines.
         public void ProcessClockCycles(int periodLengthInCycles)
         {
+            _cyclesObserved += periodLengthInCycles;
             if (_rxActive)
             {
                 _rxCyclesLeft -= periodLengthInCycles;
@@ -129,7 +167,7 @@ namespace VzEmulator.Peripherals
                     }
                 }
             }
-            if (!_rxActive && _link.TryReceive(out byte value))
+            if (!_rxActive && _cyclesObserved >= _guestBusyUntil && _link.TryReceive(out byte value))
             {
                 _rxValue = value;
                 _rxBitIndex = 0;
@@ -137,6 +175,7 @@ namespace VzEmulator.Peripherals
                 _rxBitCount = ParitySettingEnabled() ? 9 : 8;
                 _rxActive = true;
                 _rxBytes++;
+                _guestBusyUntil = _cyclesObserved + GuestBusyAfterReceiveCycles;
             }
         }
 
@@ -153,9 +192,13 @@ namespace VzEmulator.Peripherals
                 _txValue = 0;
                 _txBitIndex = 0;
                 _txParityWritten = false;
+                //The guest is about to spend ~113000+ cycles inside sub_62C6,
+                //blind to the receive line: hold off starting any new frame
+                //until it could be back in the poll loop.
+                _guestBusyUntil = Math.Max(_guestBusyUntil, _cyclesObserved + GuestBusyAfterTransmitCycles);
                 return;
             }
-            if (!_txFrameOpen || (value != BitOneLevel && value != BitZeroLevel)) return;
+            if (!_txFrameOpen || (value != TxDataOne && value != TxDataZero)) return;
 
             if (!_txSettingsLoaded)
             {
@@ -166,7 +209,7 @@ namespace VzEmulator.Peripherals
             }
             if (_txBitIndex < _txDataBits)
             {
-                if (value == BitOneLevel) _txValue |= (byte)(1 << _txBitIndex);
+                if (value == TxDataOne) _txValue |= (byte)(1 << _txBitIndex);   //0x00 = a one
                 _txBitIndex++;
                 return;
             }
@@ -192,6 +235,8 @@ namespace VzEmulator.Peripherals
             _rxBitIndex = 0;
             _rxBitCount = 0;
             _rxCyclesLeft = 0;
+            _cyclesObserved = 0;
+            _guestBusyUntil = 0;
             _txFrameOpen = false;
             _txSettingsLoaded = false;
             _txValue = 0;

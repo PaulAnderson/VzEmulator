@@ -51,7 +51,7 @@ namespace VzEmulator.Peripherals
         }
         public byte? HandleMemoryRead(ushort address)
         {
-            //Count down from top of list to avoid errors when a device is removed during the read. The ROM placeholder is always last, so it will be checked last, and will not shadow any other device's answer.
+            //Count down from top of list to avoid errors when a device is removed during the read.  
             for (var deviceNumber = AttachedDevices.Count - 1; deviceNumber >= 0; deviceNumber--)
             {
                 var device = AttachedDevices[deviceNumber];
