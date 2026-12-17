@@ -120,8 +120,10 @@ namespace VzEmulator
             while (at + 4 <= end)
             {
                 int lineNumber = data[at + 2] | (data[at + 3] << 8);
-                if (lineNumber < 1 || lineNumber > 63999)
-                    break;          // not a line header: unused space or a broken record
+                if (lineNumber > 63999)
+                    break;          // not a line header: unused space or a broken record.
+                                    // Line 0 is legal - programs sometimes use it for a
+                                    // header or comment line.
                 int terminator = IndexOf(data, at + 4, end, 0);
                 lines.Add(new BasicLine
                 {

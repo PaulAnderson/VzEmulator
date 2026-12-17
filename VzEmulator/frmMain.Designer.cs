@@ -43,6 +43,10 @@
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.extractVzProgramsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.reinterleaveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.browseDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.browseDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.browseDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openvzFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveBasicProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -164,6 +168,10 @@
             this.convertDiskImageToolStripMenuItem,
             this.convertDiskImagePartialToolStripMenuItem,
             this.extractVzProgramsToolStripMenuItem,
+            this.reinterleaveDiskImageToolStripMenuItem,
+            this.browseDiskImageToolStripMenuItem,
+            this.browseDrive1ToolStripMenuItem,
+            this.browseDrive2ToolStripMenuItem,
             this.openvzFileToolStripMenuItem,
             this.saveBasicProgramToolStripMenuItem,
             this.saveMachinecodeProgramToolStripMenuItem,
@@ -288,6 +296,42 @@
             this.extractVzProgramsToolStripMenuItem.Text = "Extract .vz programs from disk image...";
             this.extractVzProgramsToolStripMenuItem.ToolTipText = "Read a .dsk disk image or .scp flux capture and write every program in its directory as a .vz file with a standard header.";
             this.extractVzProgramsToolStripMenuItem.Click += new System.EventHandler(this.extractVzProgramsToolStripMenuItem_Click);
+            //
+            // reinterleaveDiskImageToolStripMenuItem
+            //
+            this.reinterleaveDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.reinterleaveDiskImageToolStripMenuItem.Name = "reinterleaveDiskImageToolStripMenuItem";
+            this.reinterleaveDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.reinterleaveDiskImageToolStripMenuItem.Text = "Re-interleave disk image...";
+            this.reinterleaveDiskImageToolStripMenuItem.ToolTipText = "Rearrange the sectors of an existing disk image into the standard interleave, or an order you choose: flat 81,920-byte images and stock 99,200-byte .dsk files.";
+            this.reinterleaveDiskImageToolStripMenuItem.Click += new System.EventHandler(this.reinterleaveDiskImageToolStripMenuItem_Click);
+            //
+            // browseDiskImageToolStripMenuItem
+            //
+            this.browseDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.browseDiskImageToolStripMenuItem.Name = "browseDiskImageToolStripMenuItem";
+            this.browseDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.browseDiskImageToolStripMenuItem.Text = "Browse Disk Image...";
+            this.browseDiskImageToolStripMenuItem.ToolTipText = "Browse and edit the directory tree of a .dsk disk image or .scp flux capture: preview files, extract them, add and remove programs.";
+            this.browseDiskImageToolStripMenuItem.Click += new System.EventHandler(this.browseDiskImageToolStripMenuItem_Click);
+            //
+            // browseDrive1ToolStripMenuItem
+            //
+            this.browseDrive1ToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.browseDrive1ToolStripMenuItem.Name = "browseDrive1ToolStripMenuItem";
+            this.browseDrive1ToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.browseDrive1ToolStripMenuItem.Text = "Browse Drive 1...";
+            this.browseDrive1ToolStripMenuItem.ToolTipText = "Browse and edit the disk mounted in drive 1. Changes commit immediately.";
+            this.browseDrive1ToolStripMenuItem.Click += new System.EventHandler(this.browseDrive1ToolStripMenuItem_Click);
+            //
+            // browseDrive2ToolStripMenuItem
+            //
+            this.browseDrive2ToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.browseDrive2ToolStripMenuItem.Name = "browseDrive2ToolStripMenuItem";
+            this.browseDrive2ToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.browseDrive2ToolStripMenuItem.Text = "Browse Drive 2...";
+            this.browseDrive2ToolStripMenuItem.ToolTipText = "Browse and edit the disk mounted in drive 2. Changes commit immediately.";
+            this.browseDrive2ToolStripMenuItem.Click += new System.EventHandler(this.browseDrive2ToolStripMenuItem_Click);
             //
             // openvzFileToolStripMenuItem
             //
@@ -1106,6 +1150,10 @@
         private System.Windows.Forms.ToolStripMenuItem convertDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImagePartialToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem extractVzProgramsToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem reinterleaveDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem browseDiskImageToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem browseDrive1ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem browseDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripSeparator diskSettingsSeparatorToolStripMenuItem;

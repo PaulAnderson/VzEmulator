@@ -86,8 +86,12 @@
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
     <Compile Include="DiskImageImport.cs" />
+    <Compile Include="frmReinterleaveDiskImage.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="FolderDiskBuilder.cs" />
     <Compile Include="VzBasicDetokenizer.cs" />
+    <Compile Include="DiskDirectoryEditor.cs" />
     <Compile Include="frmFlatDiskImport.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -97,6 +101,9 @@
     </Compile>
     <Compile Include="Controls\OverlayPanelBase.cs">
       <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmDiskBrowser.cs">
+      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Debugger\frmDriveWatcher.cs">
       <SubType>Form</SubType>

@@ -61,7 +61,7 @@ namespace VzEmulator
         private static readonly byte[] Gap1 = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 };
         private static readonly byte[] Gap2 = { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xC3, 0x18, 0xE7, 0xFE };
 
-        private class VzEntry
+        internal class VzEntry
         {
             public string FileName;         // host file name, with .vz
             public string DosName;          // 8-character CP-DOS directory name
@@ -152,9 +152,11 @@ namespace VzEmulator
         /// <summary>
         /// Reads and validates a .vz file. Returns null (recording a reason) if the file
         /// cannot be mounted. Checks mirror FileHandler.LoadFile: header magic, file type.
-        /// Payload is sliced to the program bytes only (header stripped).
+        /// Payload is sliced to the program bytes only (header stripped). Internal rather
+        /// than private because DiskDirectoryEditor validates the files it adds the same
+        /// way, and the two must not disagree about what a mountable .vz is.
         /// </summary>
-        private static VzEntry ReadVzFile(string path, List<string> skipped)
+        internal static VzEntry ReadVzFile(string path, List<string> skipped)
         {
             string name = Path.GetFileName(path);
             byte[] raw;
@@ -229,7 +231,7 @@ namespace VzEmulator
         /// it would on real hardware. Folding at mount time is the only way the text is
         /// displayable; non-ASCII bytes are left alone (they render as semigraphics, as on VZ).
         /// </summary>
-        private static VzEntry ReadTxtFile(string path, List<string> skipped)
+        internal static VzEntry ReadTxtFile(string path, List<string> skipped)
         {
             string name = Path.GetFileName(path);
             byte[] raw;
@@ -363,9 +365,11 @@ namespace VzEmulator
 
         /// <summary>
         /// Maps a host file name to a unique 8-character CP-DOS name, uppercased; on
-        /// collision, appends a numeric suffix (PROG, PROG1, PROG2, ...).
+        /// collision, appends a numeric suffix (PROG, PROG1, PROG2, ...). The caller's list
+        /// holds the names already taken - in the editor's case, the target directory's
+        /// own records, which is what deduplication means to the ROM's loader.
         /// </summary>
-        private static bool TryMakeDosName(string baseName, List<string> used, out string dosName)
+        internal static bool TryMakeDosName(string baseName, List<string> used, out string dosName)
         {
             dosName = null;
             if (string.IsNullOrEmpty(baseName)) return false;

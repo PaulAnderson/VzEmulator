@@ -596,6 +596,41 @@ namespace VzEmulator
             layoutView.Show();
         }
 
+        //The disk browser: browse and edit the directory tree of a disk image file or a
+        //drive-mounted medium. File mode opens a .dsk or .scp and edits its bytes; drive
+        //mode edits the medium a drive has mounted, committing changes immediately.
+        internal void OpenDiskBrowser(string fileName, int side = 0)
+        {
+            byte[] image;
+            if (ScpImage.IsScpFile(fileName))
+            {
+                image = new FluxDisk(new ScpImage(File.ReadAllBytes(fileName)), side).DecodedContents;
+            }
+            else
+            {
+                image = File.ReadAllBytes(fileName);
+            }
+            var editor = new DiskDirectoryEditor(image, fileName);
+            var browser = new VzEmulator.Debugger.frmDiskBrowser(editor, this);
+            browser.Show();
+        }
+
+        //Browse the disk mounted in a drive. The medium must be a Disk (not a FluxDisk);
+        //if it is, the editor works in drive mode and commits changes immediately.
+        internal void ShowDiskBrowser(int driveNo)
+        {
+            var medium = driveNo == 1 ? _machine.Drive.Disk0 : _machine.Drive.Disk1;
+            if (!(medium is Disk))
+            {
+                MessageBox.Show("The selected drive does not have a disk image mounted.",
+                    "Disk Browser", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var editor = new DiskDirectoryEditor((Disk)medium);
+            var browser = new VzEmulator.Debugger.frmDiskBrowser(editor, this);
+            browser.Show();
+        }
+
         //The execution histogram: which addresses the machine ran most. The counts are kept
         //while the machine runs, so this only reads them and asking for a profile does not
         //change what the machine runs. Reset clears them, so one routine can be measured alone.

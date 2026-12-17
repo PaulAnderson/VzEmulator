@@ -359,8 +359,8 @@ namespace VzEmulator
 
         private void CpuOnBeforeInstructionExecution(object sender, InstructionEventArgs args)
         {
-        
-        if (args.Address == 0x1D37)//RUN keyword
+#if DEBUG_TRACE
+            if (args.Address == 0x1D37)//RUN keyword
             {
                 Console.WriteLine($"{args.Address:X4}  " +
                        $"A:{Cpu.Registers.AF:X4}," +
@@ -371,11 +371,10 @@ namespace VzEmulator
                        $"IY:{Cpu.Registers.IY:X4}," +
                        $"SP:{Cpu.Registers.SP:X4}," +
                        $"PC:{Cpu.Registers.PC:X4}," +
-                       $"Int State:{Cpu.InterruptEnableFlag.IsEnabled:X2}," + 
+                       $"Int State:{Cpu.InterruptEnableFlag.IsEnabled:X2}," +
                         $"IFF1:{Cpu.Registers.IFF1:X2},");
 
             }
-#if DEBUG_TRACE
             if (args.OpCode[0] == 0xC4 ||
                 args.OpCode[0] == 0xD4 ||
                 args.OpCode[0] == 0xE4 ||
@@ -446,6 +445,7 @@ namespace VzEmulator
             {
                 if (args.IsRead)
                 {
+#if DEBUG_TRACE
                     if (args.Address>=0x7aE9 && args.Address < 0x7aF9)
                     {
                           Console.WriteLine($"Read from basic program memory {args.Address:X4}");
@@ -454,6 +454,7 @@ namespace VzEmulator
                     {
                         Console.WriteLine($"Read from basic program memory {args.Address:X4}");
                     }
+#endif
                     byte? value = router.HandleMemoryRead(args.Address);
                     if (value.HasValue)
                     {

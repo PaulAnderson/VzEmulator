@@ -36,6 +36,11 @@ namespace VzEmulator.Debugger
         public int StartAddress;
         public int EndAddress;
         public int SectorCount;
+        //The full path of the directory this entry sits in, backslash separated - "SUB"
+        //for a file in a root-level subdirectory, "SUB\SUB2" one level deeper - and empty
+        //for the root itself. A name is only unique within its own directory, so this is
+        //what tells two files of the same name apart, and what a viewer groups a tree by.
+        public string ParentDirectory;
     }
 
     //What a single sector's link says about the file the directory chains through it: which
@@ -276,6 +281,88 @@ namespace VzEmulator.Debugger
             return true;
         }
 
+        //The positions a file's chain occupies, in chain order: two lists that match one
+        //another, track and sector. False when the file is null, when the chain breaks or
+        //loops, or when it runs off the medium without reaching its zero link - a position
+        //list that is wrong is worse than none, so an unreadable chain claims nothing.
+        //This is what frees a file's sectors on a delete, and what shows where it sits.
+        public bool TryGetChainSectors(DiskFile file, out List<int> tracks, out List<int> sectors)
+        {
+            tracks = new List<int>();
+            sectors = new List<int>();
+            EnsureScanned();
+            if (file == null)
+                return false;
+            var visited = new HashSet<int>();
+            int track = file.StartTrack;
+            int sector = file.StartSector;
+            bool endedAtLink = false;
+            for (int step = 0; step < TrackCount * SectorsPerTrack; step++)
+            {
+                if (track >= TrackCount || sector < 0 || sector >= SectorsPerTrack)
+                    break;
+                int slot = SlotForSector(sector);
+                if (!visited.Add(track * SectorsPerTrack + slot))
+                    break;                          // a loop is a broken chain, not an image
+                tracks.Add(track);
+                sectors.Add(sector);
+                var data = ReadSectorData(track, slot);
+                if (data[126] == 0 && data[127] == 0)
+                {
+                    endedAtLink = true;
+                    break;
+                }
+                track = data[126];
+                sector = data[127];
+            }
+            return endedAtLink;
+        }
+
+        //The shape of the allocation bitmap: bytes per track group - two, or three when the
+        //disk holds more than sixteen sectors a track - and the length of the whole bitmap,
+        //one group per track past the first.
+        public int BitmapBytesPerTrack { get { return SectorsPerTrack >= 17 ? 3 : 2; } }
+        public int BitmapLength { get { return (TrackCount - 1) * BitmapBytesPerTrack; } }
+
+        //Where the bitmap's bytes sit, so an editor can read them, flip a bit and write
+        //them back without re-deriving the layout: the first chunk at track 0 sector 15's
+        //data, and the spill - when the bitmap outgrows one sector on a disk of more than
+        //sixteen a track - in the next slot, the way ParseBitmap reads it. Offsets are
+        //absolute within the medium and at the stock data offset, which is where a writer
+        //that frames sectors stock-ly puts them.
+        public void GetBitmapChunkOffsets(out int firstOffset, out int firstLength, out int spillOffset, out int spillLength)
+        {
+            int needed = BitmapLength;
+            int inFirst = Math.Min(needed, 128);
+            firstOffset = SlotForSector(BitmapSector) * SectorSlotLength + DataAt;
+            firstLength = inFirst;
+            if (needed > inFirst)
+            {
+                spillOffset = SlotForSector((BitmapSector + 1) % SectorsPerTrack) * SectorSlotLength + DataAt;
+                spillLength = needed - inFirst;
+            }
+            else
+            {
+                spillOffset = -1;
+                spillLength = 0;
+            }
+        }
+
+        //The byte and bit-mask holding one sector's allocation bit within the bitmap's
+        //bytes: group (track - 1), the byte of the group for the sector's eighth, and the
+        //bit within it. False when the position is not one the bitmap holds - track 0 and
+        //anything past the disk's tracks.
+        internal bool TryGetBitmapBitIndex(int track, int sector, out int index, out byte mask)
+        {
+            index = 0;
+            mask = 0;
+            if (track < 1 || track >= TrackCount || sector < 0 || sector >= SectorsPerTrack)
+                return false;
+            index = (track - 1) * BitmapBytesPerTrack + (sector >> 3);
+            mask = (byte)(1 << (sector & 7));
+            return true;
+        }
+
         //The file entry by name, or null: names are unique in a directory, and the links
         //hold the name rather than the entry itself so a walk can stay cheap.
         private DiskFile FindFile(string name)
@@ -320,7 +407,11 @@ namespace VzEmulator.Debugger
             return trackHasRecords[track];
         }
 
-        private void EnsureScanned()
+        //Everything the scan reads, read now: the file list, the chain walks and the bitmap
+        //are all built on the first question asked of them. Public because the disk editor
+        //reads the parsed file system directly - the Files property hands back a list that
+        //is only meaningful once a scan has happened.
+        public void EnsureScanned()
         {
             if (valid)
                 return;
@@ -378,7 +469,7 @@ namespace VzEmulator.Debugger
             {
                 var data = ReadSectorData(0, SlotForSector(sector));
                 var claimed = new List<DiskFile>();
-                bool continues = ParseDirectorySector(data, claimed);
+                bool continues = ParseDirectorySector(data, claimed, "");
                 files.AddRange(claimed);
                 if (!continues)
                     return;                         // end of directory
@@ -390,8 +481,9 @@ namespace VzEmulator.Debugger
         //name and its positions are read the same way wherever they sit, and a zero type
         //ends the records this sector holds. False when it does - the root stops the whole
         //directory on it, and a chained subdirectory weighs it against the sector's link
-        //bytes before carrying on to the next one.
-        private bool ParseDirectorySector(byte[] data, List<DiskFile> claimed)
+        //bytes before carrying on to the next one. The parent's path goes on every record
+        //claimed, so the caller's list knows where each entry sits.
+        private bool ParseDirectorySector(byte[] data, List<DiskFile> claimed, string parentDirectory)
         {
             for (int record = 0; record < DirectoryRecordsPerSector; record++)
             {
@@ -418,6 +510,7 @@ namespace VzEmulator.Debugger
                     StartSector = data[at + 11],
                     StartAddress = data[at + 12] | (data[at + 13] << 8),
                     EndAddress = data[at + 14] | (data[at + 15] << 8),
+                    ParentDirectory = parentDirectory,
                 });
             }
             return true;
@@ -439,15 +532,17 @@ namespace VzEmulator.Debugger
             foreach (var file in roots)
             {
                 if (file.FileType == 0x53)
-                    ExpandSubdirectory(file, path, expanded);
+                    ExpandSubdirectory(file, path, expanded, "");
             }
         }
 
         //One subdirectory opened: its chain parsed into records, its files claimed, and the
         //subdirectories among them opened with the ancestry so far, so a record pointing
         //back into it is seen as the loop it is. A subdirectory already opened through
-        //another branch of the tree is simply already done.
-        private void ExpandSubdirectory(DiskFile subdir, HashSet<int> path, HashSet<int> expanded)
+        //another branch of the tree is simply already done. The parent's path goes on every
+        //entry claimed from the chain, and becomes the parent's own for the subdirectories
+        //among them, so every entry in the list carries the full path it sits at.
+        private void ExpandSubdirectory(DiskFile subdir, HashSet<int> path, HashSet<int> expanded, string parentDirectory)
         {
             int startKey = subdir.StartTrack * SectorsPerTrack + SlotForSector(subdir.StartSector);
             if (path.Contains(startKey))
@@ -458,15 +553,24 @@ namespace VzEmulator.Debugger
             if (!expanded.Add(startKey))
                 return;
             path.Add(startKey);
-            var contained = ParseDirectoryChain(subdir);
+            var contained = ParseDirectoryChain(subdir, DirectoryPathOf(subdir));
             path.Remove(startKey);
             foreach (var entry in contained)
                 WalkFileChain(entry);
             foreach (var entry in contained)
             {
                 if (entry.FileType == 0x53)
-                    ExpandSubdirectory(entry, path, expanded);
+                    ExpandSubdirectory(entry, path, expanded, DirectoryPathOf(subdir));
             }
+        }
+
+        //The path a directory entry sits at: its own name when it hangs off the root, or
+        //the parent's path with its own name appended.
+        private static string DirectoryPathOf(DiskFile directory)
+        {
+            return directory.ParentDirectory == null || directory.ParentDirectory.Length == 0
+                ? directory.Name
+                : directory.ParentDirectory + "\\" + directory.Name;
         }
 
         //One subdirectory's chain read as directory records: each sector holds records in
@@ -474,8 +578,8 @@ namespace VzEmulator.Debugger
         //A sector's zero record ends only the records that sector holds - the last two bytes
         //of a chained sector are the link, not a record - so the zero link is what ends the
         //chain. The records it claims come back for the caller to walk and, when they are
-        //subdirectories, open.
-        private List<DiskFile> ParseDirectoryChain(DiskFile subdir)
+        //subdirectories, open. The path given goes on every record claimed.
+        private List<DiskFile> ParseDirectoryChain(DiskFile subdir, string parentDirectory)
         {
             var claimed = new List<DiskFile>();
             var visited = new HashSet<int>();
@@ -490,7 +594,7 @@ namespace VzEmulator.Debugger
                 if (!visited.Add(key))
                     break;                          // the chain loops: it has said all it will
                 var data = ReadSectorData(track, slot);
-                ParseDirectorySector(data, claimed);  // a zero record ends this sector's records
+                ParseDirectorySector(data, claimed, parentDirectory);  // a zero record ends this sector's records
                 if (data[126] == 0 && data[127] == 0)
                     break;                              // the zero link ends the chain
                 track = data[126];
@@ -588,7 +692,9 @@ namespace VzEmulator.Debugger
         }
 
         //The physical slot that holds a logical sector number, per the medium's interleave.
-        private int SlotForSector(int sector)
+        //Internal rather than private because the editor writes at the same interleave the
+        //scan reads at, and the two must not derive it differently.
+        internal int SlotForSector(int sector)
         {
             if (media is FluxDisk flux)
                 return flux.SlotOfSector(sector);

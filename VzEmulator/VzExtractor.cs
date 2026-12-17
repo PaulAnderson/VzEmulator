@@ -140,7 +140,7 @@ namespace VzEmulator
 
         //A file name Windows accepts: the characters it refuses become underscores, and an
         //empty one becomes UNNAMED.
-        private static string SanitiseFileName(string name)
+        internal static string SanitiseFileName(string name)
         {
             var cleaned = InvalidFileNameChars.Replace(name.Trim(), "_");
             return cleaned.Length == 0 ? "UNNAMED" : cleaned;
@@ -148,7 +148,7 @@ namespace VzEmulator
 
         //Two directory entries can name the same file; the second one gets a number so it
         //does not overwrite the first.
-        private static string UniqueName(Dictionary<string, int> usedNames, string baseName)
+        internal static string UniqueName(Dictionary<string, int> usedNames, string baseName)
         {
             int count;
             if (!usedNames.TryGetValue(baseName, out count))
@@ -162,7 +162,7 @@ namespace VzEmulator
 
         //The 24-byte header a .vz carries: the VZF0 marker, the name padded to 17 bytes,
         //the type, and the 16-bit load address.
-        private static byte[] BuildVzFile(string rawName, byte vzType, int startAddress, byte[] data)
+        internal static byte[] BuildVzFile(string rawName, byte vzType, int startAddress, byte[] data)
         {
             var file = new List<byte>();
             file.AddRange(Encoding.ASCII.GetBytes("VZF0"));

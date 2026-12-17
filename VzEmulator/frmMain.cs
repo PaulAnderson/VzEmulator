@@ -320,7 +320,12 @@ namespace VzEmulator
             {
                 Presenter.SaveDiskImage(saveFileDialog.FileName, driveNo);
                 var fileName = Path.GetFileName(saveFileDialog.FileName);
-                toolStripStatusLabel1.Text = $"Saved Disk image {fileName} in drive {driveNo}";
+                var status = $"Saved Disk image {fileName} in drive {driveNo}";
+                //The save hands the medium its autosave target, so say so - the same
+                //promise the message on opening a file makes.
+                if (Presenter.Drive.IsAutosaveArmed(driveNo - 1))
+                    status += ". Autosave is on - completed sector writes go straight back to the file.";
+                toolStripStatusLabel1.Text = status;
             }
         }
 
@@ -365,7 +370,11 @@ namespace VzEmulator
             {
                 Presenter.SaveDiskImage(saveFileDialog.FileName, driveNo, reFormat: true);
                 var fileName = Path.GetFileName(saveFileDialog.FileName);
-                toolStripStatusLabel1.Text = $"Saved {fileName} in stardard sector format";
+                var status = $"Saved {fileName} in stardard sector format";
+                //A reformat-save arms autosave just like a plain save does.
+                if (Presenter.Drive.IsAutosaveArmed(driveNo - 1))
+                    status += ". Autosave is on - completed sector writes go straight back to the file.";
+                toolStripStatusLabel1.Text = status;
             }
         }
 
@@ -446,6 +455,73 @@ namespace VzEmulator
             try
             {
                 toolStripStatusLabel1.Text = Presenter.ExtractVzPrograms(openDlg.FileName, folderDlg.SelectedPath, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void reinterleaveDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //The standalone re-interleave: an existing image, flat or stock, rearranged so
+            //each track's slot k holds the sector the chosen order names. The form picks
+            //the file, the order and the output itself.
+            using (var form = new frmReinterleaveDiskImage())
+            {
+                form.ShowDialog(this);
+            }
+        }
+
+        private void browseDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse and edit a disk image file: preview files, extract them, add and remove
+            //programs. The browser opens in file mode, where SaveAs writes the image back out.
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            var side = 0;
+            if (Presenter.DiskSidesPresent(openDlg.FileName) > 1)
+            {
+                side = MessageBox.Show(
+                    text: "This capture holds both sides of the disk. Keep side 0? Choose No to keep side 1 instead.",
+                    caption: "Two-sided capture",
+                    buttons: MessageBoxButtons.YesNo,
+                    icon: MessageBoxIcon.Question) == DialogResult.Yes ? 0 : 1;
+            }
+
+            try
+            {
+                Presenter.OpenDiskBrowser(openDlg.FileName, side);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void browseDrive1ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse the disk mounted in drive 1. Changes commit immediately to the medium.
+            try
+            {
+                Presenter.ShowDiskBrowser(1);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
+        }
+
+        private void browseDrive2ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            //Browse the disk mounted in drive 2. Changes commit immediately to the medium.
+            try
+            {
+                Presenter.ShowDiskBrowser(2);
             }
             catch (Exception ex)
             {
