@@ -39,6 +39,7 @@
             this.txtLabelName = new System.Windows.Forms.TextBox();
             this.btnRename = new System.Windows.Forms.Button();
             this.chkFollow = new System.Windows.Forms.CheckBox();
+            this.chkDecoded = new System.Windows.Forms.CheckBox();
             this.pictureBox1 = new System.Windows.Forms.PictureBox();
             this.pnlTop.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.pictureBox1)).BeginInit();
@@ -57,6 +58,7 @@
             this.pnlTop.Controls.Add(this.txtLabelName);
             this.pnlTop.Controls.Add(this.btnRename);
             this.pnlTop.Controls.Add(this.chkFollow);
+            this.pnlTop.Controls.Add(this.chkDecoded);
             this.pnlTop.Dock = System.Windows.Forms.DockStyle.Top;
             this.pnlTop.Location = new System.Drawing.Point(0, 0);
             this.pnlTop.Name = "pnlTop";
@@ -182,6 +184,23 @@
             this.chkFollow.Visible = false;
             this.chkFollow.CheckedChanged += new System.EventHandler(this.chkFollow_CheckedChanged);
             //
+            //chkDecoded
+            //
+            //Belongs to the byte view, which is the only mode it changes, so like the code view's
+            //controls it starts hidden and the byte view's constructor shows it. The box and the
+            //Ctrl+D shortcut both go through the form's SetDecodedMode.
+            //
+            this.chkDecoded.AutoSize = true;
+            this.chkDecoded.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.chkDecoded.Location = new System.Drawing.Point(290, 12);
+            this.chkDecoded.Name = "chkDecoded";
+            this.chkDecoded.Size = new System.Drawing.Size(196, 24);
+            this.chkDecoded.TabIndex = 15;
+            this.chkDecoded.Text = "Decoded  (Ctrl+D)";
+            this.chkDecoded.UseVisualStyleBackColor = true;
+            this.chkDecoded.Visible = false;
+            this.chkDecoded.CheckedChanged += new System.EventHandler(this.chkDecoded_CheckedChanged);
+            //
             // pictureBox1
             //
             this.pictureBox1.BackColor = System.Drawing.Color.Green;
@@ -228,5 +247,6 @@
         private System.Windows.Forms.TextBox txtLabelName;
         private System.Windows.Forms.Button btnRename;
         private System.Windows.Forms.CheckBox chkFollow;
+        private System.Windows.Forms.CheckBox chkDecoded;
     }
 }

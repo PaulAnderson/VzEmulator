@@ -148,6 +148,15 @@ namespace VzEmulator
             set { Load(); lock (settingsLock) { values["Rs232TcpHost"] = value ?? "localhost"; } Save(); }
         }
 
+        //Whether the memory window's byte view shows decoded 16-bit words and an ASCII
+        //column instead of hex bytes and raw glyphs. Off by default, so the view opens
+        //the way it has always looked.
+        public static bool MemoryViewDecodedMode
+        {
+            get { return GetBool("MemoryViewDecodedMode", false); }
+            set { Load(); lock (settingsLock) { values["MemoryViewDecodedMode"] = value ? "true" : "false"; } Save(); }
+        }
+
         //The assembler window's source text, restored between sessions. Capped at
         //64 KB so a stray paste cannot bloat the settings file without limit.
         public static string AssemblerSource
