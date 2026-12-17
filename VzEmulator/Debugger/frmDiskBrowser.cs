@@ -5,10 +5,24 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows.Forms;
+using System.Xml.Linq;
 using VzEmulator.Peripherals;
 
 namespace VzEmulator.Debugger
 {
+    //The disk browser: a host-side window that lists the VZ DOS directory tree of a
+    //disk image (file or drive-mounted), previews files (de-tokenised BASIC for T, text
+    //for D, hex for B), extracts them to host files, and lets the user add and remove
+    //programs at will.
+    //
+    //The left pane is a tree: root → subdirectories → files. The right pane shows details
+    //of the selected folder (name, type, start/end addresses, sector count) and a preview
+    //of the selected file's contents. Buttons along the bottom drive the actions:
+    //Extract, Add File, New Subdirectory, Remove, and Save As.
+    //
+    //Two modes:
+    //1. Drive mode edits the medium a drive has mounted (changes commit immediately, the Save button runs the presenter's save path).
+    //2. File mode edits a stand-alone image (the SaveAs button writes it back out),
     public class frmDiskBrowser : Form
     {
         private readonly DiskDirectoryEditor editor;
@@ -163,56 +177,60 @@ namespace VzEmulator.Debugger
             directoryTree.BeginUpdate();
             directoryTree.Nodes.Clear();
 
-            //Group files by parent directory
-            var rootFiles = editor.Files.Where(f => string.IsNullOrEmpty(f.ParentDirectory)).ToList();
-            var subdirs = editor.Files.Where(f => f.FileType == 'S').ToList();
-            var allFiles = editor.Files.Where(f => f.FileType != 'S').ToList();
-
             //Build the tree
             var rootNode = directoryTree.Nodes.Add("[Root]");
             rootNode.Tag = null; // null = root directory
 
             //Add files to root
-            foreach (var file in rootFiles)
+            foreach (var file in editor.Files)
             {
+                if (!string.IsNullOrEmpty(file.ParentDirectory) || file.FileType == 'S') continue; //subdirectories handled below
                 var node = rootNode.Nodes.Add($"{file.Name} [{file.FileType}]");
                 node.Tag = file;
                 node.ForeColor = FileTypeColor(file.FileType);
             }
 
             //Add subdirectories recursively
-            BuildSubdirNodes(rootNode, subdirs, allFiles);
+            AddSubdirNodes(rootNode, "");
 
             rootNode.Expand();
             directoryTree.EndUpdate();
         }
 
-        private void BuildSubdirNodes(TreeNode parentNode, List<DiskFile> subdirs, List<DiskFile> files)
+        //The full path of a directory entry, matching the scanner's ParentDirectory
+        //convention: a name for a root-level entry, "PARENT\NAME" otherwise.
+        private static string DirectoryPath(DiskFile dir)
         {
-            //Determine the parent directory path for this node
-            string parentPath = "";
-            if (parentNode.Tag is DiskFile parentFile)
-                parentPath = parentFile.ParentDirectory;
-            else if (parentNode.Tag == null)
-                parentPath = ""; // root node
+            return string.IsNullOrEmpty(dir.ParentDirectory) ? dir.Name : dir.ParentDirectory + "\\" + dir.Name;
+        }
 
-            foreach (var subdir in subdirs.Where(s => s.ParentDirectory == parentPath))
+        //Adds the subdirectories sitting in the directory at dirPath ("" = root), each with
+        //the files directly inside it, then recurses. Every comparison uses full paths -
+        //an entry's ParentDirectory is the path it sits at, not its own name.
+        private void AddSubdirNodes(TreeNode parentNode, string dirPath)
+        {
+            var subdirsHere = editor.Files
+                .Where(f => f.FileType == 'S' && f.ParentDirectory == dirPath)
+                .ToList();
+
+            foreach (var subdir in subdirsHere)
             {
                 var node = parentNode.Nodes.Add($"{subdir.Name} [S]");
                 node.Tag = subdir;
                 node.ForeColor = Color.Blue;
 
-                //Add files in this subdirectory
-                foreach (var file in files.Where(f => f.ParentDirectory == subdir.ParentDirectory + "\\"))
+                //Add the files that sit directly in this subdirectory
+                string subdirPath = DirectoryPath(subdir);
+                foreach (var file in editor.Files
+                    .Where(f => f.FileType != 'S' && f.ParentDirectory == subdirPath))
                 {
                     var fileNode = node.Nodes.Add($"{file.Name} [{file.FileType}]");
                     fileNode.Tag = file;
                     fileNode.ForeColor = FileTypeColor(file.FileType);
                 }
 
-                //Recurse into child subdirectories
-                BuildSubdirNodes(node, subdirs, files);
                 node.Expand();
+                AddSubdirNodes(node, subdirPath);
             }
         }
 

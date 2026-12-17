@@ -7,6 +7,25 @@ using VzEmulator.Peripherals;
 
 namespace VzEmulator
 {
+    //Editor for VZ disk images. This is used by the Disk Browser window (frmDiskBrowser) to read and write files on a disk image.
+    //It can list directory contents, show the contents of basic (T:) and binary (B:) files, add and remove files in .VZ format.
+    //There are two modes:
+    //1. Drive mode: the editor edits the disk that is currently mounted in a drive. Changes are committed to the disk immediately.
+    //2. File mode: the editor edits a disk image file that is not mounted in a drive. Changes are committed to the disk image file when the user saves the file.
+    //
+    //Writing:
+    //The working buffer holds the whole image at the
+    //stock framing - each sector's 154-byte record at track * TrackLength +
+    //SlotForSector(sector) * 154, its 128 data bytes at +24, its checksum pair at +152 -
+    //and a commit is a single whole-image Disk.SetContents. Per-byte writes through the
+    //Disk's indexer are deliberately avoided (each would run a full-image re-scan), and
+    //so are partial commits (a short SetContents would shrink the disk's journal
+    //baseline and break later writes). Checksums of touched sectors are recomputed here,
+    //matching the strict test in Disk.FindSoftSectors
+    //
+    //Because of this strict writing rule, the editor will not work with malformed disk images. Those should be sorted out first with the disk-conversion and re-interleave tools.
+    //
+    //Paul-DOS subdirectories are supported. 
     public class DiskDirectoryEditor
     {
         private const int RecordSize = DiskSectorScanner.SectorSlotLength;   // 154 bytes a sector occupies
