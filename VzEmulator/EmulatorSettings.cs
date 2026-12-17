@@ -147,5 +147,41 @@ namespace VzEmulator
             get { return GetString("Rs232TcpHost", "localhost"); }
             set { Load(); lock (settingsLock) { values["Rs232TcpHost"] = value ?? "localhost"; } Save(); }
         }
+
+        //The assembler window's source text, restored between sessions. Capped at
+        //64 KB so a stray paste cannot bloat the settings file without limit.
+        public static string AssemblerSource
+        {
+            get { return GetString("AssemblerSource", ""); }
+            set
+            {
+                var text = value ?? "";
+                if (text.Length > 65536) text = text.Substring(0, 65536);
+                Load(); lock (settingsLock) { values["AssemblerSource"] = text; } Save();
+            }
+        }
+
+        //The assembler window's origin address, in the same text form the user types
+        //("0x8000" by default).
+        public static string AssemblerOrigin
+        {
+            get { return GetString("AssemblerOrigin", "0x8000"); }
+            set { Load(); lock (settingsLock) { values["AssemblerOrigin"] = value ?? "0x8000"; } Save(); }
+        }
+
+        //Which assembler engine the window uses: "sjasmplus" or "built-in".
+        public static string AssemblerEngine
+        {
+            get { return GetString("AssemblerEngine", "sjasmplus"); }
+            set { Load(); lock (settingsLock) { values["AssemblerEngine"] = string.IsNullOrEmpty(value) ? "sjasmplus" : value; } Save(); }
+        }
+
+        //An explicit path to sjasmplus.exe. Empty means auto-detect: the copy shipped
+        //in the app's Tools folder, then sjasmplus.exe on the PATH.
+        public static string AssemblerSjasmplusPath
+        {
+            get { return GetString("AssemblerSjasmplusPath", ""); }
+            set { Load(); lock (settingsLock) { values["AssemblerSjasmplusPath"] = value ?? ""; } Save(); }
+        }
     }
 }

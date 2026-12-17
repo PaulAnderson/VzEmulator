@@ -200,6 +200,12 @@
     <Compile Include="Peripherals\Rom.cs" />
     <Compile Include="Peripherals\VideoMemory.cs" />
     <Compile Include="Screen\DirectBitmap.cs" />
+    <Compile Include="Debugger\frmAssembler.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmAssembler.Designer.cs">
+      <DependentUpon>frmAssembler.cs</DependentUpon>
+    </Compile>
     <Compile Include="Debugger\frmMemoryView.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -220,6 +226,12 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Debugger\Z80Disassembler.cs" />
+    <Compile Include="Assembler\AssemblerError.cs" />
+    <Compile Include="Assembler\AssemblerResult.cs" />
+    <Compile Include="Assembler\IAssembler.cs" />
+    <Compile Include="Assembler\SjasmplusAssembler.cs" />
+    <Compile Include="Assembler\FallbackAssembler.cs" />
+    <Compile Include="Assembler\OpcodeEncoder.cs" />
     <Compile Include="Debugger\SectorHoverCard.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -295,6 +307,9 @@
     <EmbeddedResource Include="frmMain.resx">
       <DependentUpon>frmMain.cs</DependentUpon>
     </EmbeddedResource>
+    <EmbeddedResource Include="Debugger\frmAssembler.resx">
+      <DependentUpon>frmAssembler.cs</DependentUpon>
+    </EmbeddedResource>
     <EmbeddedResource Include="Debugger\frmMemoryView.resx">
       <DependentUpon>frmMemoryView.cs</DependentUpon>
     </EmbeddedResource>
@@ -337,6 +352,9 @@
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
     <Content Include="SavedFiles\test1.dsk">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="Tools\sjasmplus.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <None Include="Roms\VZDOS.ROM">

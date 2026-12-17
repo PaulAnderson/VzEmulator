@@ -85,6 +85,7 @@
             this.debugToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showRegistersToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showMemoryToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showAssemblerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -646,6 +647,7 @@
             this.debugToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.showRegistersToolStripMenuItem,
             this.showMemoryToolStripMenuItem,
+            this.showAssemblerToolStripMenuItem,
             this.editDiskToolStripMenuItem,
             this.diskLayoutToolStripMenuItem});
             this.debugToolStripMenuItem.Name = "debugToolStripMenuItem";
@@ -665,6 +667,13 @@
             this.showMemoryToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
             this.showMemoryToolStripMenuItem.Text = "Show Memory";
             this.showMemoryToolStripMenuItem.Click += new System.EventHandler(this.showMemoryToolStripMenuItem_Click);
+            //
+            // showAssemblerToolStripMenuItem
+            //
+            this.showAssemblerToolStripMenuItem.Name = "showAssemblerToolStripMenuItem";
+            this.showAssemblerToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
+            this.showAssemblerToolStripMenuItem.Text = "Assembler...";
+            this.showAssemblerToolStripMenuItem.Click += new System.EventHandler(this.showAssemblerToolStripMenuItem_Click);
             // 
             // editDiskToolStripMenuItem
             // 
@@ -1130,6 +1139,7 @@
         private System.Windows.Forms.ToolStripMenuItem developmentToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showRegistersToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showMemoryToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showAssemblerToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showFontToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;

@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using VzEmulator.Assembler;
 using VzEmulator.Debug;
 using VzEmulator.Peripherals;
 using VzEmulator.Screen;
@@ -991,6 +992,71 @@ namespace VzEmulator
             _machine.Cpu.InterruptEnableFlag.IsEnabled = false;
             _machine.Cpu.Registers.IFF1 = true;
             if (_machine.Cpu.State != CpuState.Running)
+                _machine.StartCpuTask();
+        }
+
+        internal void ShowAssembler()
+        {
+            var frm = new frmAssembler(this);
+            frm.Show();
+        }
+
+        //Assembles through the engine the settings pick. sjasmplus is primary; when it
+        //is unavailable we quietly use the built-in assembler but say so in the result's
+        //warnings, because the user asked for something else.
+        internal AssemblerResult Assemble(string source, ushort origin)
+        {
+            var engineName = EmulatorSettings.AssemblerEngine;
+            IAssembler engine = new FallbackAssembler();
+            var usedFallback = false;
+
+            if (string.IsNullOrEmpty(engineName) ||
+                string.Equals(engineName, SjasmplusAssembler.EngineName, StringComparison.OrdinalIgnoreCase))
+            {
+                var sjasmplus = new SjasmplusAssembler();
+                if (sjasmplus.IsAvailable)
+                {
+                    engine = sjasmplus;
+                }
+                else
+                {
+                    usedFallback = true;
+                }
+            }
+
+            var result = engine.Assemble(source, origin);
+
+            if (usedFallback)
+            {
+                result.Warnings.Add(new AssemblerError(AssemblerError.SeverityKind.Warning, 0,
+                    "sjasmplus not found; used built-in assembler."));
+            }
+            return result;
+        }
+
+        //Loads assembled code into RAM and starts the cpu at it, using the same
+        //quiet-load pattern as ApplySnapshot/LoadImage. Entry is a direct PC set, not
+        //Machine.Call: that pushes a return address, which raw code entry must not have.
+        //Caveat: runtime writes into 0x0000-0x67FF are cancelled by the ROM bus unless
+        //the region is made writable first via the Rom Slots UI.
+        internal void LoadAndRun(ushort origin, byte[] code)
+        {
+            _machine.StopCpuAfterNextInstruction();
+
+            var z80 = _machine.Cpu;
+
+            while (z80.State == CpuState.Running)
+                System.Threading.Thread.Sleep(0);
+
+            z80.Memory.SetContents(origin, code);
+
+            //Mirror RunBasic's register setup, then enter at the origin.
+            z80.Registers.SP = unchecked((short)0xFE94);
+            z80.Registers.PC = origin;
+            z80.Registers.IFF1 = true;
+            z80.InterruptEnableFlag.IsEnabled = false;
+
+            if (z80.State != CpuState.Running)
                 _machine.StartCpuTask();
         }
     }
