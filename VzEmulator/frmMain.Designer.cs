@@ -86,6 +86,7 @@
             this.showRegistersToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showMemoryToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showAssemblerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showBasicEditorToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -648,6 +649,7 @@
             this.showRegistersToolStripMenuItem,
             this.showMemoryToolStripMenuItem,
             this.showAssemblerToolStripMenuItem,
+            this.showBasicEditorToolStripMenuItem,
             this.editDiskToolStripMenuItem,
             this.diskLayoutToolStripMenuItem});
             this.debugToolStripMenuItem.Name = "debugToolStripMenuItem";
@@ -674,7 +676,14 @@
             this.showAssemblerToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
             this.showAssemblerToolStripMenuItem.Text = "Assembler...";
             this.showAssemblerToolStripMenuItem.Click += new System.EventHandler(this.showAssemblerToolStripMenuItem_Click);
-            // 
+            //
+            // showBasicEditorToolStripMenuItem
+            //
+            this.showBasicEditorToolStripMenuItem.Name = "showBasicEditorToolStripMenuItem";
+            this.showBasicEditorToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
+            this.showBasicEditorToolStripMenuItem.Text = "BASIC Editor...";
+            this.showBasicEditorToolStripMenuItem.Click += new System.EventHandler(this.showBasicEditorToolStripMenuItem_Click);
+            //
             // editDiskToolStripMenuItem
             // 
             this.editDiskToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -1140,6 +1149,7 @@
         private System.Windows.Forms.ToolStripMenuItem showRegistersToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showMemoryToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showAssemblerToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showBasicEditorToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showFontToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;

@@ -91,6 +91,7 @@
     </Compile>
     <Compile Include="FolderDiskBuilder.cs" />
     <Compile Include="VzBasicDetokenizer.cs" />
+    <Compile Include="VzBasicTokenizer.cs" />
     <Compile Include="DiskDirectoryEditor.cs" />
     <Compile Include="frmFlatDiskImport.cs">
       <SubType>Form</SubType>
@@ -205,6 +206,12 @@
     </Compile>
     <Compile Include="Debugger\frmAssembler.Designer.cs">
       <DependentUpon>frmAssembler.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Debugger\frmBasicEditor.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmBasicEditor.Designer.cs">
+      <DependentUpon>frmBasicEditor.cs</DependentUpon>
     </Compile>
     <Compile Include="Debugger\frmMemoryView.cs">
       <SubType>Form</SubType>

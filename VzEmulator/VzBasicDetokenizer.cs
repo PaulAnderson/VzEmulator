@@ -32,6 +32,11 @@ namespace VzEmulator
             this.keywords = keywords;
         }
 
+        //The keyword table by slot number, index = token - 0x80. The tokeniser builds its
+        //keyword-to-token map from the same parse, so the two directions can never disagree
+        //about a ROM's vocabulary.
+        public string[] KeywordTable { get { return keywords; } }
+
         //The detokeniser for a ROM image's keyword table, or null when neither the image's
         //table nor the embedded fallback parses to something recognisable - the caller then
         //falls back to showing the bytes as they are.
@@ -140,13 +145,29 @@ namespace VzEmulator
 
         //A run of a line's body bytes in words: bytes below 0x80 are characters as they
         //sit, tokens above 0x80 become the keywords the kernel itself would expand them
-        //to, and a token the table has no word for renders as [nn].
+        //to, and a token the table has no word for renders as [nn]. A double quote opens
+        //a string literal whose contents are data, not code: inside one, every byte
+        //renders as the character it is, so a string holding binary bytes comes back
+        //with those very bytes rather than as a run of keywords.
         private string RenderRange(byte[] data, int from, int to)
         {
             var text = new StringBuilder();
+            bool inString = false;
             for (int at = from; at < to; at++)
             {
                 byte b = data[at];
+                if (inString)
+                {
+                    if (b == '"') inString = false;
+                    text.Append((char)b);
+                    continue;
+                }
+                if (b == '"')
+                {
+                    inString = true;
+                    text.Append((char)b);
+                    continue;
+                }
                 if (b < 0x80)
                 {
                     text.Append((char)b);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 using VzEmulator.Assembler;
 using VzEmulator.Debug;
@@ -999,6 +1000,72 @@ namespace VzEmulator
         {
             var frm = new frmAssembler(this);
             frm.Show();
+        }
+
+        internal void ShowBasicEditor()
+        {
+            var frm = new frmBasicEditor(this);
+            frm.Show();
+        }
+
+        //The address a BASIC program would load at: where one is already sitting, or the
+        //address the ROM's own loader starts programs at when none is.
+        internal ushort BasicProgramStart
+        {
+            get
+            {
+                var start = _machine.Memory.GetWordAtAddress(VzConstants.StartBasicProgramPtr);
+                var end = _machine.Memory.GetWordAtAddress(VzConstants.EndBasicProgramPtr);
+                return start != 0 && end > start ? start : VzConstants.DefaultBasicStart;
+            }
+        }
+
+        //A tokenised BASIC payload into memory, with the pointers the machine's own
+        //file load would have set - the BASIC editor's Tokenise & Load.
+        internal void LoadBasicProgram(byte[] payload, ushort startAddress)
+        {
+            fileHandler.LoadPayload(VzConstants.FileTypeBasic, startAddress, payload);
+        }
+
+        //A .vz file's header fields and payload, for the editor's Open .vz.
+        internal void ReadVzFile(string fileName, out byte fileType, out ushort startAddress, out byte[] payload)
+        {
+            fileHandler.ReadVzFile(fileName, out fileType, out startAddress, out payload);
+        }
+
+        //A payload out to disk as a .vz file, for the editor's Save As .vz.
+        internal void SaveBasicProgramToVz(string fileName, byte[] payload, ushort startAddress)
+        {
+            fileHandler.SaveBasicPayload(fileName, startAddress, payload);
+        }
+
+        //The BASIC program in memory as readable text - one line per machine line, the
+        //number and the body a space apart - or null when no program is loaded. The
+        //keywords come from the ROM the machine is running, so an unusual ROM's extras
+        //render in their own words.
+        internal string ReadBasicProgramText()
+        {
+            var start = _machine.Memory.GetWordAtAddress(VzConstants.StartBasicProgramPtr);
+            var end = _machine.Memory.GetWordAtAddress(VzConstants.EndBasicProgramPtr);
+            if (start == 0 || end <= start)
+                return null;
+
+            var detokenizer = VzBasicDetokenizer.BuildFromRomImage(roms.BuildImage(dosRomPresent));
+            if (detokenizer == null)
+                return null;
+
+            var bytes = _machine.Cpu.Memory.GetContents(start, end - start + 1);
+            bool lastLineUnterminated;
+            var lines = detokenizer.ParseLines(bytes, bytes.Length, false, out lastLineUnterminated);
+
+            var text = new StringBuilder();
+            foreach (var line in lines)
+            {
+                if (text.Length > 0)
+                    text.Append(Environment.NewLine);
+                text.Append(line.LineNumber).Append(' ').Append(line.Body);
+            }
+            return text.ToString();
         }
 
         //Assembles through the engine the settings pick. sjasmplus is primary; when it

@@ -667,6 +667,10 @@ namespace VzEmulator
         {
             Presenter.ShowAssembler();
         }
+        private void showBasicEditorToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowBasicEditor();
+        }
         private void editDiskToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.EditDisk(1);
