@@ -51,8 +51,10 @@ namespace VzEmulator.Peripherals
         }
         public byte? HandleMemoryRead(ushort address)
         {
-            foreach (var device in AttachedDevices)
+            //Count down from top of list to avoid errors when a device is removed during the read. The ROM placeholder is always last, so it will be checked last, and will not shadow any other device's answer.
+            for (var deviceNumber = AttachedDevices.Count - 1; deviceNumber >= 0; deviceNumber--)
             {
+                var device = AttachedDevices[deviceNumber];
                 if (device.MemoryRange != null && address >= device.MemoryRange.Item1 && address <= device.MemoryRange.Item2)
                 {
                     byte? value = device.HandleMemoryRead(address);
@@ -64,6 +66,7 @@ namespace VzEmulator.Peripherals
                         return value;
                 }
             }
+             
             return null;
         }
         public bool HandleMemoryWrite(ushort address, byte value)
