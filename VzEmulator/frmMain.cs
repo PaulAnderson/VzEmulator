@@ -683,7 +683,10 @@ namespace VzEmulator
                 Toast(ex.Message);
             }
         }
-
+        private void showBasicEditorToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Presenter.ShowBasicEditor();
+        }
         private void saveBasicProgramToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var dlg = new SaveFileDialog();
