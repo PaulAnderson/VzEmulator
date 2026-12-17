@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
@@ -58,6 +59,7 @@ namespace VzEmulator
         public frmMain()
         {
             InitializeComponent();
+            EnableFileDrop();
         }
 
         private void frmMain_Load(object sender, EventArgs e)
@@ -333,7 +335,12 @@ namespace VzEmulator
             var openFileDialog = new OpenFileDialog();
             if (openFileDialog.ShowDialog() != DialogResult.OK) return;
 
-            var status = Presenter.LoadDiskImage(openFileDialog.FileName, driveNo);
+            MountDiskImage(openFileDialog.FileName, driveNo);
+        }
+
+        private void MountDiskImage(string path, int driveNo)
+        {
+            var status = Presenter.LoadDiskImage(path, driveNo);
             if (status != null)
                 toolStripStatusLabel1.Text = status;
         }
@@ -591,17 +598,89 @@ namespace VzEmulator
             var dlg = new OpenFileDialog();
             if (dlg.ShowDialog() == DialogResult.OK)
             {
-                var addressRange = Presenter.LoadFile(dlg.FileName);
-                txtMCStart.Text = $"{addressRange.Start:X4}";
-                txtMCEnd.Text = $"{addressRange.End:X4}";
-                pictureBox1.Focus();
+                OpenVzProgram(dlg.FileName);
+            }
+        }
 
-                //((IMachineView)this).UpdateMCStart(addressRange.Start);
-                //((IMachineView)this).UpdateMcEnd(addressRange.End);
+        private void OpenVzProgram(string path)
+        {
+            var addressRange = Presenter.LoadFile(path);
+            txtMCStart.Text = $"{addressRange.Start:X4}";
+            txtMCEnd.Text = $"{addressRange.End:X4}";
+            pictureBox1.Focus();
 
-                var fileName = Path.GetFileName(dlg.FileName);
-                toolStripStatusLabel1.Text = $"Opened program {fileName} ";
+            //((IMachineView)this).UpdateMCStart(addressRange.Start);
+            //((IMachineView)this).UpdateMcEnd(addressRange.End);
 
+            var fileName = Path.GetFileName(path);
+            toolStripStatusLabel1.Text = $"Opened program {fileName} ";
+        }
+
+        //Drag a file onto the window to open it. WinForms drag events do not bubble: the
+        //control the cursor is over receives them, so every control in the tree - the
+        //screen, the toolbar, the status strip - has to accept drops itself and route
+        //them to the shared handlers below.
+        private void EnableFileDrop()
+        {
+            foreach (var control in AllControls(this))
+            {
+                control.AllowDrop = true;
+                control.DragEnter += FileDragEnter;
+                control.DragDrop += FileDragDrop;
+            }
+        }
+
+        private static IEnumerable<Control> AllControls(Control parent)
+        {
+            yield return parent;
+            foreach (Control child in parent.Controls)
+                foreach (var descendant in AllControls(child))
+                    yield return descendant;
+        }
+
+        private static bool IsSupportedDropPath(string path)
+        {
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            return extension == ".vz" || extension == ".dsk" || extension == ".scp";
+        }
+
+        private static bool IsSingleSupportedDrop(IDataObject data)
+        {
+            if (data == null || !data.GetDataPresent(DataFormats.FileDrop)) return false;
+
+            var files = data.GetData(DataFormats.FileDrop) as string[];
+            return files != null && files.Length == 1 && IsSupportedDropPath(files[0]);
+        }
+
+        private void FileDragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = IsSingleSupportedDrop(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        private void FileDragDrop(object sender, DragEventArgs e)
+        {
+            if (!IsSingleSupportedDrop(e.Data)) return;
+
+            var path = ((string[])e.Data.GetData(DataFormats.FileDrop))[0];
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            try
+            {
+                if (extension == ".vz")
+                {
+                    //A bad .vz - wrong header, unreadable file - throws here, where the
+                    //menu path would have let the exception reach the message loop.
+                    OpenVzProgram(path);
+                }
+                else
+                {
+                    //LoadDiskImage sniffs .scp captures itself and asks its own questions
+                    //about non-standard images; drive 1 matches the plain menu item.
+                    MountDiskImage(path, 1);
+                }
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
             }
         }
 
@@ -666,10 +745,6 @@ namespace VzEmulator
         private void showAssemblerToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Presenter.ShowAssembler();
-        }
-        private void showBasicEditorToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            Presenter.ShowBasicEditor();
         }
         private void editDiskToolStripMenuItem_Click(object sender, EventArgs e)
         {
