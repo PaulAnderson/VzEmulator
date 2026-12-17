@@ -49,6 +49,8 @@ namespace VzDisasm
                         return RegenCommand.Run(Without(args, 1));
                     case "annotate":
                         return AnnotateCommand.Run(Without(args, 1));
+                    case "mode-trace":
+                        return ModeTraceCommand.Run(Without(args, 1));
                     default:
                         Console.Error.WriteLine("VzDisasm: unknown command '" + args[0] + "'.");
                         Help();
@@ -87,6 +89,9 @@ usage:
   VzDisasm.exe disasm [source] [options]     disassemble a program, image or booted machine
   VzDisasm.exe regen --labels <sidecar>      regenerate the listing from a saved sidecar
   VzDisasm.exe annotate --labels <sidecar>   add AI annotations to a saved sidecar
+  VzDisasm.exe mode-trace [options]          boot the ROM, type text through the keyboard
+                                             peripheral and dump the video-mode latches
+                                             and video RAM around each batch of keys
 
 disasm options:
   --boot                boot the machine (ROMs + disk) before disassembling.
@@ -116,6 +121,25 @@ annotate options:
   --min-exec <n>        only annotate lines executed at least n times (default 1)
   --force               re-annotate addresses that already have a comment
   --out <file>          listing output (default <sidecar minus .labels>.lst)
+
+mode-trace options:
+  --rom <file>          ROM to boot (default Roms/VZ300.ROM beside the exe)
+  --program <file>      load and run a program file (e.g. .vz) before the
+                        boot cycles, the way the runner does it for the GUI
+  --render <prefix>     also write each stage's graphics render as a PGM:
+                        <prefix>-boot.pgm, <prefix>-stage1.pgm, ...
+  --toggle              after the last key stage, flip bit 3 of the output
+                        latch by hand (the menu toggle) and render again -
+                        a pixel-path test with no ROM code involved
+  --boot-cycles <n>     T-states for the boot stage (default 25000000)
+  --run-cycles <n>      T-states per keystage (default 5000000)
+  --keys <text>         text to type, one per stage, repeatable (\r and \n
+                        escapes); default MODE(1) then enter
+  --pc-trace            record executed addresses inside the interpreter
+                        regions per key stage (see --pc-regions)
+  --pc-regions <list>   comma-separated hex ranges for --pc-trace, e.g.
+                        1C00-2000,2AE0-2C00 (default 1C00-2000,2300-2400,
+                        2A00-3000,1900-1A00)
 
 Addresses are hexadecimal; the 0x prefix is optional, so 0x7AE9 and 7AE9 agree.
 With no source the machine boots the default ROMs (plus --disk, if given) and

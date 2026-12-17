@@ -70,6 +70,7 @@
             this.unPauseToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.execMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.romsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.virtualRs232ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.displayToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.integerScalingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.smoothingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -487,7 +488,8 @@
             this.pauseToolStripMenuItem,
             this.unPauseToolStripMenuItem,
             this.execMachinecodeProgramToolStripMenuItem,
-            this.romsToolStripMenuItem});
+            this.romsToolStripMenuItem,
+            this.virtualRs232ToolStripMenuItem});
             this.emulationToolStripMenuItem.Name = "emulationToolStripMenuItem";
             this.emulationToolStripMenuItem.Size = new System.Drawing.Size(107, 30);
             this.emulationToolStripMenuItem.Text = "Emulation";
@@ -532,6 +534,15 @@
             this.romsToolStripMenuItem.Size = new System.Drawing.Size(340, 34);
             this.romsToolStripMenuItem.Text = "ROMs...";
             this.romsToolStripMenuItem.Click += new System.EventHandler(this.romsToolStripMenuItem_Click);
+            //
+            // virtualRs232ToolStripMenuItem
+            //
+            this.virtualRs232ToolStripMenuItem.CheckOnClick = true;
+            this.virtualRs232ToolStripMenuItem.Name = "virtualRs232ToolStripMenuItem";
+            this.virtualRs232ToolStripMenuItem.Size = new System.Drawing.Size(340, 34);
+            this.virtualRs232ToolStripMenuItem.Text = "Virtual RS-232";
+            this.virtualRs232ToolStripMenuItem.ToolTipText = "Bridge the RS-232 cartridge (loaded in the extra ROM socket) to a TCP socket: a terminal such as netcat or PuTTY is the far end";
+            this.virtualRs232ToolStripMenuItem.Click += new System.EventHandler(this.virtualRs232ToolStripMenuItem_Click);
             // 
             // displayToolStripMenuItem
             // 
@@ -1111,6 +1122,7 @@
         private System.Windows.Forms.ToolStripMenuItem unPauseToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem execMachinecodeProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem romsToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem virtualRs232ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem integerScalingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem smoothingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem toggleGraphicsModeToolStripMenuItem;

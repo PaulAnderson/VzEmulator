@@ -33,6 +33,11 @@ namespace VzEmulator
         private readonly PeripheralRouter router = new PeripheralRouter();
         private IDrive drive = new Drive();
         private IDriveWatcher attachedDriveWatcher;
+
+        //The RS-232 cartridge device, attached only while the feature is enabled.
+        //Volatile because the UI thread attaches/detaches it while the CPU thread
+        //pumps it from the after-instruction callback.
+        private volatile Rs232Device rs232;
         
         private readonly Rom rom = new Rom();
         private IMemoryAccessor memory;
@@ -280,6 +285,11 @@ namespace VzEmulator
             ((IClockSynced)InpLatch).ProcessClockCycles(args.TStates);
             ((IClockSynced)drive).ProcessClockCycles(args.TStates);
             ((IClockSynced)Keyboard).ProcessClockCycles(args.TStates);
+            //The RS-232 receive line advances at the cartridge's own bit period, in
+            //T-states, so its pacing is honest under turbo and pause alike.
+            var rs232Device = rs232;
+            if (rs232Device != null)
+                ((IClockSynced)rs232Device).ProcessClockCycles(args.TStates);
 
 
             if (resetting)
@@ -568,6 +578,25 @@ namespace VzEmulator
             ConfigureDriveClockSync();
             if (attachedDriveWatcher != null)
                 drive.AttachDriveWatcher(attachedDriveWatcher);
+        }
+
+        //The RS-232 device joins the router only while its menu toggle is on, so the
+        //machine boots and runs exactly as before when the feature is off. The link
+        //and its transport threads belong to the presenter; the Machine owns only the
+        //device and the router membership.
+        internal void AttachRs232(Rs232Device device)
+        {
+            DetachRs232();
+            rs232 = device;
+            router.Add(device);
+            ((IClockSynced)device).ClockFrequency = VzConstants.ClockFrequencyMhz;
+        }
+
+        internal void DetachRs232()
+        {
+            if (rs232 == null) return;
+            router.Remove(rs232);
+            rs232 = null;
         }
 
         //The ROM sockets are masked ROM on the real machine, so a populated socket blocks

@@ -78,6 +78,20 @@ namespace VzEmulator
             //subscribed here rather than in the designer to keep designer churn down.
             autosaveDiskWritesToolStripMenuItem.Checked = EmulatorSettings.AutosaveDisks;
             logSectorChangesToolStripMenuItem.Checked = EmulatorSettings.LogSectorChanges;
+
+            //The RS-232 checkbox mirrors the persisted setting, and peer connect/
+            //disconnect notices arrive on transport threads, so they are marshalled
+            //here before they reach the status line.
+            virtualRs232ToolStripMenuItem.Checked = EmulatorSettings.Rs232Enabled;
+            Presenter.Rs232PeerStatus += message =>
+            {
+                if (IsDisposed) return;
+                if (InvokeRequired) BeginInvoke(new Action<string>(Toast), message);
+                else Toast(message);
+            };
+            if (virtualRs232ToolStripMenuItem.Checked)
+                ApplyRs232Toggle();
+
             FormClosing += frmMain_FormClosing;
 
             var statusUpdater = new StatusUpdater(toolStripStatusLabel1);
@@ -93,6 +107,23 @@ namespace VzEmulator
             //without a file is simply skipped.
             Presenter.SetAutosave(autosaveDiskWritesToolStripMenuItem.Checked);
             Toast(autosaveDiskWritesToolStripMenuItem.Checked ? "Autosave enabled: sector writes go back to each disk's file" : "Autosave disabled: disks are saved by hand");
+        }
+
+        //The RS-232 menu toggle's whole job: persist the checkbox, arm or disarm the
+        //link, and say in one line what happened. A link that could not be armed (a
+        //port that is already taken) leaves the checkbox off, so changing the port
+        //setting and toggling again is a retry.
+        private void ApplyRs232Toggle()
+        {
+            var enabled = virtualRs232ToolStripMenuItem.Checked;
+            EmulatorSettings.Rs232Enabled = enabled;
+            Toast(Presenter.SetRs232Enabled(enabled));
+            virtualRs232ToolStripMenuItem.Checked = Presenter.Rs232Armed;
+        }
+
+        private void virtualRs232ToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            ApplyRs232Toggle();
         }
 
         private void logSectorChangesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -163,6 +194,10 @@ namespace VzEmulator
                     return;
                 }
             }
+
+            //The close was not cancelled: take the RS-232 link down before the form
+            //goes, so no transport thread outlives the form it reports to.
+            Presenter.ShutdownRs232();
         }
 
         private void Form1_KeyDown(object sender, KeyEventArgs e)

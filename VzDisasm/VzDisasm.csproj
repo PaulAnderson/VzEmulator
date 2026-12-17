@@ -62,6 +62,7 @@
     <Compile Include="DeviceMap.cs" />
     <Compile Include="HeadlessMachine.cs" />
     <Compile Include="ListingRenderer.cs" />
+    <Compile Include="ModeTraceCommand.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="RenameFile.cs" />
     <Compile Include="Sidecar.cs" />

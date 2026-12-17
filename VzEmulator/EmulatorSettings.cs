@@ -84,6 +84,14 @@ namespace VzEmulator
             return bool.TryParse(text, out parsed) ? parsed : fallback;
         }
 
+        private static int GetInt(string key, int fallback)
+        {
+            var text = GetString(key, null);
+            if (text == null) return fallback;
+            int parsed;
+            return int.TryParse(text, out parsed) ? parsed : fallback;
+        }
+
         //Whether a disk mounted from a file gets per-sector autosave to that file by
         //default. On unless the user has turned it off.
         public static bool AutosaveDisks
@@ -105,6 +113,39 @@ namespace VzEmulator
         {
             get { return GetString("SectorLogPath", ""); }
             set { Load(); lock (settingsLock) { values["SectorLogPath"] = value ?? ""; } Save(); }
+        }
+
+        //Whether the virtual RS-232 link is armed. Mirrors the menu checkbox, so a
+        //link that was on when the app closed comes back on at the next start.
+        public static bool Rs232Enabled
+        {
+            get { return GetBool("Rs232Enabled", false); }
+            set { Load(); lock (settingsLock) { values["Rs232Enabled"] = value ? "true" : "false"; } Save(); }
+        }
+
+        //Which transport the RS-232 link uses: "Server" (the emulator listens for a
+        //terminal) or "Client" (the emulator dials a terminal). Any other value is
+        //treated as Server.
+        public static string Rs232Mode
+        {
+            get { return GetString("Rs232Mode", "Server"); }
+            set { Load(); lock (settingsLock) { values["Rs232Mode"] = value ?? "Server"; } Save(); }
+        }
+
+        //The TCP port a server listens on, or a client dials. 23 by default, so a
+        //plain `telnet localhost` or netcat works with zero configuration; change it
+        //when the default is taken (the Windows Telnet service, for instance).
+        public static int Rs232TcpPort
+        {
+            get { return GetInt("Rs232TcpPort", 23); }
+            set { Load(); lock (settingsLock) { values["Rs232TcpPort"] = value.ToString(); } Save(); }
+        }
+
+        //The host a client-mode link dials. Only consulted when Rs232Mode is Client.
+        public static string Rs232TcpHost
+        {
+            get { return GetString("Rs232TcpHost", "localhost"); }
+            set { Load(); lock (settingsLock) { values["Rs232TcpHost"] = value ?? "localhost"; } Save(); }
         }
     }
 }

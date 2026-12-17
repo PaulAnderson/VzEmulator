@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -59,6 +60,39 @@ namespace VzEmulator.Peripherals
             intSource = interruptSource;
         }
 
+        //Optional keyboard diagnostic trace, off unless the VZEM_KB_TRACE environment
+        //variable names a file path (or the word "console" for stderr). Records the
+        //queue lifecycle - enqueues, retimes, dequeues and the key value returned on
+        //each scan read - which is what's needed to tell a dropped key from a
+        //mis-timed one when debugging keyboard input.
+        private static string KbTraceTarget = Environment.GetEnvironmentVariable("VZEM_KB_TRACE");
+
+        private static void KbTrace(string message)
+        {
+            if (KbTraceTarget == null) return;
+            if (KbTraceTarget.Equals("console", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine(message);
+                return;
+            }
+            try
+            {
+                File.AppendAllText(KbTraceTarget, message + Environment.NewLine);
+            }
+            catch
+            {
+                KbTraceTarget = null; //unwritable target: stop tracing rather than fail every read
+            }
+        }
+
+        private static string DescribeKey(KeyState keyState)
+        {
+            if (keyState == null) return "null";
+            if (keyState.Key.HasValue) return "'" + (char)keyState.Key.Value + "'";
+            if (keyState.KeyCode != Keys.None) return keyState.KeyCode.ToString();
+            return "gap";
+        }
+
         public byte? HandleMemoryRead(ushort address)
         {
             //Get value from queue if in queue mode
@@ -104,11 +138,15 @@ namespace VzEmulator.Peripherals
 
                     //Handle wrap around
                     if (queuedKeyCycleTimeStamp > currentClockCycles)
+                    {
+                        KbTrace("cycle " + currentClockCycles + ": wrap fix " + DescribeKey(KeyQueue.Peek()) + " ts " + queuedKeyCycleTimeStamp + " -> " + currentClockCycles);
                         KeyQueue.Peek().CycleTimeStamp = currentClockCycles;
+                    }
 
                     if (currentClockCycles - KeyQueue.Peek().CycleTimeStamp > keyHoldTime)
                     {
                         //todo set next key in queue at current cycletimestamp?
+                        KbTrace("cycle " + currentClockCycles + ": dequeue " + DescribeKey(KeyQueue.Peek()) + " age " + (currentClockCycles - KeyQueue.Peek().CycleTimeStamp) + ", " + (KeyQueue.Count - 1) + " left");
                         KeyQueue.Dequeue();
                         if (KeyQueue.Count> 0 && KeyQueue.Peek().CycleTimeStamp==-1)
                         {
@@ -120,6 +158,7 @@ namespace VzEmulator.Peripherals
                             {
                                 KeyQueue.Peek().CycleTimeStamp = currentClockCycles - keyHoldTime + keyHoldTime / 4;
                             }
+                            KbTrace("cycle " + currentClockCycles + ": retime " + DescribeKey(KeyQueue.Peek()) + " ts " + KeyQueue.Peek().CycleTimeStamp);
                         }
 
                     }
@@ -146,7 +185,10 @@ namespace VzEmulator.Peripherals
                         KeyQueue.Dequeue();
                 }
             }
-            
+
+            if (KbTraceTarget != null && (value & keyMask) != keyMask)
+                KbTrace("cycle " + currentClockCycles + ": scan " + (address & 0xff).ToString("X2") + " -> " + value.ToString("X2") + " peek " + DescribeKey(keyState));
+
             return value;
         }
 
@@ -381,12 +423,19 @@ namespace VzEmulator.Peripherals
                 //queue the key
                 KeyQueue.Enqueue(keyState) ;
 
-                //pause after shift
-                if ((keyCode | Keys.Shift) == Keys.Shift && pauseAfterKey)
+                //Pause after every symbol character, not just the bare-Shift ones. A
+                //shift-type character makes the ROM set a flag bit in its keyboard state
+                //(0x7838 bit 0) that only an idle keyboard scan clears: the ROM's
+                //shift-gate swallows any key that arrives while the flag is set, and the
+                //swallow deliberately bypasses the flag-clearing code. Without the idle
+                //gap the first symbol key after '=' is swallowed and every key that
+                //follows it is dropped too - the ROM stops echoing after "20 FOR X=".
+                if (pauseAfterKey)
                 {
                     KeyQueue.Enqueue(new KeyState(null, Keys.None) { CycleTimeStamp = cycleTimeStamp });
                 }
             }
+            KbTrace("queue " + KeyQueue.Count + " keys at cycle " + currentClockCycles + ": " + string.Join(" ", KeyQueue.Select(DescribeKey)));
         }
         public void Reset()
         {

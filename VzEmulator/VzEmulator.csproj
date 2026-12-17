@@ -166,6 +166,9 @@
     <Compile Include="Peripherals\MemoryMonitor.cs" />
     <Compile Include="Peripherals\PortLatch.cs" />
     <Compile Include="Peripherals\Printer.cs" />
+    <Compile Include="Peripherals\Rs232Registers.cs" />
+    <Compile Include="Peripherals\Rs232Link.cs" />
+    <Compile Include="Peripherals\Rs232Device.cs" />
     <Compile Include="Peripherals\AudioOut.cs" />
     <Compile Include="Peripherals\SoundPlayerWrapper.cs">
       <SubType>Component</SubType>

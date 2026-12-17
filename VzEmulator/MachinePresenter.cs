@@ -294,6 +294,78 @@ namespace VzEmulator
             }
         }
 
+        //The RS-232 link currently armed, if any. Owned here, not by the Machine: the
+        //Machine knows the device, the presenter knows the wire.
+        private Rs232Link rs232Link;
+
+        //Peer connect/disconnect notices, raised on the transport thread - the caller
+        //must marshal to its own thread before showing them.
+        public event Action<string> Rs232PeerStatus;
+
+        //Arm or disarm the virtual RS-232 bridge. The synchronous outcome comes back
+        //as a status line for the caller to show (listening, disabled, port taken);
+        //later peer events arrive through Rs232PeerStatus instead.
+        public string SetRs232Enabled(bool enabled)
+        {
+            if (!enabled)
+            {
+                ShutdownRs232();
+                return "Virtual RS-232 disabled.";
+            }
+            if (rs232Link != null)
+                return "Virtual RS-232 is already enabled.";
+
+            var port = EmulatorSettings.Rs232TcpPort;
+            var link = string.Equals(EmulatorSettings.Rs232Mode, "Client", StringComparison.OrdinalIgnoreCase)
+                ? (Rs232Link)new TcpClientRs232Link(EmulatorSettings.Rs232TcpHost, port)
+                : new TcpServerRs232Link(port);
+
+            link.Connected += (s, e) => OnRs232Peer("RS-232: terminal connected.");
+            link.Disconnected += (s, e) => OnRs232Peer("RS-232: terminal disconnected.");
+            link.Open();
+
+            var server = link as TcpServerRs232Link;
+            if (server != null && server.ListenFailed)
+            {
+                //The port could not be bound, so there is nothing to bridge to: take
+                //the link back apart and let the menu be toggled again after the
+                //port setting is changed.
+                link.Close();
+                return $"Could not listen on port {port}. The port may already be in use - change Rs232TcpPort and try again.";
+            }
+
+            _machine.AttachRs232(new Rs232Device(_machine.Cpu.Memory, link));
+            rs232Link = link;
+            return server != null
+                ? $"Virtual RS-232 listening on port {port} - connect a terminal (netcat, PuTTY) to it."
+                : $"Virtual RS-232 connecting to {EmulatorSettings.Rs232TcpHost}:{port}...";
+        }
+
+        //Disarm the bridge and stop its threads. Idempotent, and safe to call from a
+        //form close: the link closes its socket first, so its threads unblock quickly
+        //and their joins time out at a second each at worst.
+        public void ShutdownRs232()
+        {
+            var link = rs232Link;
+            rs232Link = null;
+            _machine.DetachRs232();
+            if (link != null)
+                link.Close();
+        }
+
+        //Whether a link is currently armed. The menu checkbox mirrors this, so a bind
+        //that could not be taken can put the checkbox back where it belongs.
+        public bool Rs232Armed
+        {
+            get { return rs232Link != null; }
+        }
+
+        private void OnRs232Peer(string message)
+        {
+            var handler = Rs232PeerStatus;
+            if (handler != null) handler(message);
+        }
+
         //Whether a drive's medium differs from the file it was mounted from, and the name
         //of that file if it has one - the exit prompt's questions.
         public bool HasUnsavedChanges(int driveNo)
