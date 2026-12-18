@@ -220,6 +220,12 @@
     <Compile Include="Debugger\frmBasicEditor.Designer.cs">
       <DependentUpon>frmBasicEditor.cs</DependentUpon>
     </Compile>
+    <Compile Include="Debugger\frmBasicDebugger.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Debugger\frmBasicDebugger.Designer.cs">
+      <DependentUpon>frmBasicDebugger.cs</DependentUpon>
+    </Compile>
     <Compile Include="Debugger\frmMemoryView.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -240,6 +246,9 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Debugger\Z80Disassembler.cs" />
+    <Compile Include="Debugger\BasicSysVars.cs" />
+    <Compile Include="Debugger\BasicVariableTable.cs" />
+    <Compile Include="Debugger\BasicDebuggerController.cs" />
     <Compile Include="Assembler\AssemblerError.cs" />
     <Compile Include="Assembler\AssemblerResult.cs" />
     <Compile Include="Assembler\IAssembler.cs" />

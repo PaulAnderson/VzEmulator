@@ -16,6 +16,9 @@ namespace VzEmulator
     {
         private RomSlots roms;
         private bool dosRomPresent = true;
+        //The BASIC debugger window, at most one at a time, with the controller it owns.
+        private frmBasicDebugger _basicDebugger;
+        private BasicDebuggerController _basicDebuggerController;
         //Per-socket write gates: false keeps a populated socket read-only like masked ROM,
         //true lets the cpu write its development edits straight into the ROM area.
         private readonly bool[] romRegionWritable = { false, false, false };
@@ -1078,6 +1081,29 @@ namespace VzEmulator
             frm.Show();
         }
 
+        //The BASIC source-level debugger window, at most one at a time - a second menu pick
+        //brings the existing one to the front instead of hooking a second controller to the
+        //CPU. The controller's resume hook is StartCpuTask because the adapter's own
+        //Continue blocks its caller; it is disposed when the window closes.
+        internal void ShowBasicDebugger()
+        {
+            if (_basicDebugger != null && !_basicDebugger.IsDisposed)
+            {
+                _basicDebugger.BringToFront();
+                return;
+            }
+
+            _basicDebuggerController = new BasicDebuggerController(_machine.Cpu, _machine.Cpu.Memory, _machine.StartCpuTask);
+            _basicDebugger = new frmBasicDebugger(this, _basicDebuggerController, _machine.Cpu.Memory);
+            _basicDebugger.FormClosed += delegate
+            {
+                _basicDebuggerController.Dispose();
+                _basicDebuggerController = null;
+                _basicDebugger = null;
+            };
+            _basicDebugger.Show();
+        }
+
         //The address a BASIC program would load at: where one is already sitting, or the
         //address the ROM's own loader starts programs at when none is.
         internal ushort BasicProgramStart
@@ -1113,11 +1139,18 @@ namespace VzEmulator
             fileHandler.SaveBasicPayload(fileName, startAddress, payload);
         }
 
-        //The BASIC program in memory as readable text - one line per machine line, the
-        //number and the body a space apart - or null when no program is loaded. The
-        //keywords come from the ROM the machine is running, so an unusual ROM's extras
-        //render in their own words.
-        internal string ReadBasicProgramText()
+        //The address word a new program would replace - the debugger listing rebuilds when
+        //it changes. The raw word, not BasicProgramStart: 0 here means "no program loaded".
+        internal ushort BasicProgramStartWord
+        {
+            get { return _machine.Memory.GetWordAtAddress(VzConstants.StartBasicProgramPtr); }
+        }
+
+        //The BASIC program in memory as parsed lines - the debugger listing's source - or
+        //null when no program is loaded or the running ROM cannot be read as a keyword
+        //table. The keywords come from the ROM the machine is running, so an unusual ROM's
+        //extras render in their own words.
+        internal List<BasicLine> ReadBasicProgramLines()
         {
             var start = _machine.Memory.GetWordAtAddress(VzConstants.StartBasicProgramPtr);
             var end = _machine.Memory.GetWordAtAddress(VzConstants.EndBasicProgramPtr);
@@ -1130,7 +1163,16 @@ namespace VzEmulator
 
             var bytes = _machine.Cpu.Memory.GetContents(start, end - start + 1);
             bool lastLineUnterminated;
-            var lines = detokenizer.ParseLines(bytes, bytes.Length, false, out lastLineUnterminated);
+            return detokenizer.ParseLines(bytes, bytes.Length, false, out lastLineUnterminated);
+        }
+
+        //The BASIC program in memory as readable text - one line per machine line, the
+        //number and the body a space apart - or null when no program is loaded.
+        internal string ReadBasicProgramText()
+        {
+            var lines = ReadBasicProgramLines();
+            if (lines == null)
+                return null;
 
             var text = new StringBuilder();
             foreach (var line in lines)

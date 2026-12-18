@@ -217,6 +217,20 @@ namespace VzEmulator
             }
         }
 
+        //The variable names pinned in the BASIC debugger's watch window, comma-separated,
+        //kept across sessions so a pin survives closing the window. Capped like the
+        //editor's source: a stray paste cannot bloat the settings file.
+        public static string BasicVariableWatchList
+        {
+            get { return GetString("BasicVariableWatchList", ""); }
+            set
+            {
+                var text = value ?? "";
+                if (text.Length > 65536) text = text.Substring(0, 65536);
+                Load(); lock (settingsLock) { values["BasicVariableWatchList"] = text; } Save();
+            }
+        }
+
         //Recently opened files, most recent first, kept across sessions. One key per
         //slot - Recent0 to Recent9 - each holding "escapedPath|kind|context". The path
         //is URI-escaped so the pipe delimiter can never appear inside it (Windows
