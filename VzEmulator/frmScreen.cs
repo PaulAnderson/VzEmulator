@@ -73,18 +73,42 @@ namespace VzEmulator
             MaximumSize = Size.Empty;
             TopMost = true;
             Bounds = screen.Bounds;
+
+            //The way out is not self-evident on a borderless window: put a hint on
+            //screen for a few seconds naming both the shortcut and the right-click menu.
+            ShowFullscreenHint();
         }
 
         private void ExitFullscreen()
         {
             _isFullscreen = false;
             fullscreenScreenMenuItem.Text = "Fullscreen";
+            fullscreenHintTimer.Stop();
+            fullscreenHintLabel.Visible = false;
             FormBorderStyle = _savedBorderStyle;
             TopMost = false;
             //A maximized window ignores Bounds, so the state goes back first.
             WindowState = FormWindowState.Normal;
             MinimumSize = MinimumScreenSize;
             Bounds = _savedBounds;
+        }
+
+        //Bottom-centre, clear of the stats overlay parked top-right, and brought to
+        //the front of whatever the re-parented controls' z-order happens to be.
+        private void ShowFullscreenHint()
+        {
+            fullscreenHintLabel.Location = new Point(
+                Math.Max(0, (ClientSize.Width - fullscreenHintLabel.Width) / 2),
+                Math.Max(0, ClientSize.Height - fullscreenHintLabel.Height - 24));
+            fullscreenHintLabel.Visible = true;
+            fullscreenHintLabel.BringToFront();
+            fullscreenHintTimer.Start();
+        }
+
+        private void fullscreenHintTimer_Tick(object sender, EventArgs e)
+        {
+            fullscreenHintTimer.Stop();
+            fullscreenHintLabel.Visible = false;
         }
 
         //Keyboard forwarding mirrors frmMain's exactly. Only the active window receives

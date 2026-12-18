@@ -257,6 +257,17 @@ namespace VzEmulator
 
         private void Form1_KeyDown(object sender, KeyEventArgs e)
         {
+            //Alt+Enter works from this window too while the detached screen is
+            //full-screened, so the shortcut does not depend on which window happens
+            //to hold the focus (the screen's own handler covers the other case).
+            if (e.Alt && e.KeyCode == Keys.Enter
+                && screenForm != null && !screenForm.IsDisposed && screenForm.IsFullscreen)
+            {
+                e.Handled = true;
+                screenForm.ToggleFullscreen();
+                return;
+            }
+
             e.Handled = true;
             Presenter.KeyDown(e.KeyValue, e.KeyData);
         }
@@ -285,6 +296,12 @@ namespace VzEmulator
 
             screenForm = new frmScreen(this, Presenter);
 
+            //Removal order matters: the picture box leaves before the overlay so that
+            //docking can re-add them in the opposite order and restore the collection's
+            //exact original relative order. Dock layout claims space in reverse z-order,
+            //so restoring only the picture box's index is not enough - if the tool strip
+            //ends up behind the fill box, the Fill control eats its band and the video
+            //ends up painted over the top chrome.
             Controls.Remove(pictureBox1);
             screenForm.Controls.Add(pictureBox1);
             pictureBox1.Dock = DockStyle.Fill;
@@ -325,16 +342,19 @@ namespace VzEmulator
             if (_isShuttingDown) return;
             if (screenForm == null || pictureBox1.Parent != screenForm) return;
 
+            //The overlay goes home first, the picture box second: added in this order
+            //and then indexed, the collection comes back exactly as it was before the
+            //detach, top chrome included (see DetachScreen for why the order matters).
+            screenForm.Controls.Remove(overlayPanel1);
+            Controls.Add(overlayPanel1);
+            Controls.SetChildIndex(overlayPanel1, 0);
+            overlayPanel1.Location = overlayDockLocation;
+
             screenForm.Controls.Remove(pictureBox1);
             pictureBox1.ContextMenuStrip = null;
             Controls.Add(pictureBox1);
             Controls.SetChildIndex(pictureBox1, pictureBoxDockIndex);
             pictureBox1.Dock = DockStyle.Fill;
-
-            screenForm.Controls.Remove(overlayPanel1);
-            Controls.Add(overlayPanel1);
-            Controls.SetChildIndex(overlayPanel1, 0);
-            overlayPanel1.Location = overlayDockLocation;
 
             screenForm = null;
             UpdateScreenMenuState();
@@ -363,7 +383,13 @@ namespace VzEmulator
         private void fullscreenScreenToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (!IsScreenDetached) DetachScreen();
-            screenForm?.ToggleFullscreen();
+            if (screenForm == null) return;
+            screenForm.ToggleFullscreen();
+            //This menu click comes from this window, so it starts with this window
+            //holding the focus - hand the keyboard to the screen, or its Alt+Enter
+            //would go nowhere.
+            if (screenForm.IsFullscreen)
+                screenForm.Activate();
         }
 
         private void Button_PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
