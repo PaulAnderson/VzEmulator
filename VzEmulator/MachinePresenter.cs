@@ -397,6 +397,35 @@ namespace VzEmulator
         {
             var fileContents = File.ReadAllBytes(fileName);
 
+            //Check the image before it mounts: geometry, headers, checksums, and whatever
+            //the scan cannot place. When something is wrong the user sees the list and
+            //chooses - mount it anyway, mount a rebuilt copy, or stop - before the mount
+            //proceeds into the import and conversion dialogs.
+            if (EmulatorSettings.ValidateDisksOnMount)
+            {
+                var report = DiskImageValidator.Validate(fileContents, fileName);
+                if (report.WorstSeverity >= DiskFindingSeverity.Warning)
+                {
+                    var answer = ConfirmMount(report, fileName);
+                    if (answer == DiskMountChoice.Cancel)
+                        return null;
+                    if (answer == DiskMountChoice.Repair)
+                    {
+                        var repaired = DiskImageValidator.Repair(fileContents, fileName);
+                        if (repaired != null)
+                        {
+                            //The rebuilt copy stands in for the file, in memory only:
+                            //the file it came from no longer describes what is mounted.
+                            _machine.UseFluxDrives(false);
+                            _machine.Drive.LoadDiskImage(repaired, fileName, driveNo - 1);
+                            return $"Repaired {Path.GetFileName(fileName)} and mounted the rebuilt copy in drive {driveNo} in memory only - save it as a standard .dsk to persist changes.";
+                        }
+                        MessageBox.Show("The image could not be repaired - not one sector verified cleanly. It will be mounted as it stands.",
+                            "Repair failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+
             //A flux capture is mounted from the file itself, so the name it reports and the
             //media-changed event it raises come from one path. A disk image that needed
             //inspecting or repairing is mounted from the bytes the import produced, named
@@ -668,6 +697,28 @@ namespace VzEmulator
             var medium = driveNo == 1 ? _machine.Drive.Disk0 : _machine.Drive.Disk1;
             var layoutView = new frmDiskLayout(DiskConverter.Layout(medium), $"Disk layout, drive #{driveNo}");
             layoutView.Show();
+        }
+
+        //What the mount gate's findings dialog decided: mount as it stands, mount a
+        //rebuilt copy, or abandon the mount. Modal - the mount waits on the answer.
+        private DiskMountChoice ConfirmMount(DiskValidationReport report, string fileName)
+        {
+            using (var dialog = new frmDiskValidation(report, Path.GetFileName(fileName)))
+            {
+                dialog.ShowDialog();
+                return dialog.Choice;
+            }
+        }
+
+        //Validate a disk image file without mounting it: the same checks and the same
+        //list, with no mount choice - the dialog just closes. The summary is returned
+        //for the status line.
+        public string ValidateDiskImage(string fileName)
+        {
+            var report = DiskImageValidator.Validate(File.ReadAllBytes(fileName), fileName);
+            var dialog = new frmDiskValidation(report, Path.GetFileName(fileName), false);
+            dialog.Show();
+            return report.Summary;
         }
 
         //The disk browser: browse and edit the directory tree of a disk image file or a
@@ -978,22 +1029,41 @@ namespace VzEmulator
         }
         public void RunBasic( )
         {
-            var address = (ushort)(_machine.Cpu.Memory[VzConstants.StartBasicProgramPtr] + (_machine.Cpu.Memory[VzConstants.StartBasicProgramPtr + 1] << 8));
-            _machine.Cpu.Registers.AF = 0x44;
-            _machine.Cpu.Registers.BC = 0x1D1E;
-            _machine.Cpu.Registers.DE = (short)(address - 1);//31464 0x7AE8;
-            _machine.Cpu.Registers.HL = (short)address;//31465 0x7AE9;
-            _machine.Cpu.Registers.IX = 0;
-            _machine.Cpu.Registers.SP = unchecked((short)0xFE94);
-            _machine.Cpu.Registers.AltAF = 0;
-            _machine.Cpu.Registers.AltBC = 0;
-            _machine.Cpu.Registers.AltDE = 7515;
-            _machine.Cpu.Registers.AltHL = 0;
-            _machine.Cpu.Registers.PC = 0x1D37;
-            _machine.Cpu.InterruptEnableFlag.IsEnabled = false;
-            _machine.Cpu.Registers.IFF1 = true;
-            if (_machine.Cpu.State != CpuState.Running)
-                _machine.StartCpuTask();
+            //The register setup below races the running instruction stream: an in-flight
+            //instruction writes its own registers and next PC back over these, so RUN can
+            //enter the interpreter with half-updated DE/HL and read a broken program
+            //chain - the syntax error that made the Run button look flaky. Quiet the CPU
+            //first, as every other machine-state change here does.
+            var z80 = QuietCpu();
+
+            var address = (ushort)(z80.Memory[VzConstants.StartBasicProgramPtr] + (z80.Memory[VzConstants.StartBasicProgramPtr + 1] << 8));
+            z80.Registers.AF = 0x44;
+            z80.Registers.BC = 0x1D1E;
+            z80.Registers.DE = (short)(address - 1);//31464 0x7AE8;
+            z80.Registers.HL = (short)address;//31465 0x7AE9;
+            z80.Registers.IX = 0;
+            z80.Registers.SP = unchecked((short)0xFE94);
+            z80.Registers.AltAF = 0;
+            z80.Registers.AltBC = 0;
+            z80.Registers.AltDE = 7515;
+            z80.Registers.AltHL = 0;
+            z80.Registers.PC = 0x1D37;
+            z80.InterruptEnableFlag.IsEnabled = false;
+            z80.Registers.IFF1 = true;
+
+            _machine.StartCpuTask();
+        }
+
+        //Stop the CPU and wait until it has, so the caller can touch memory or registers
+        //without an in-flight instruction overwriting the change. Starting the machine
+        //back up belongs to the caller: some paths want it left stopped.
+        private ICpu QuietCpu()
+        {
+            _machine.StopCpuAfterNextInstruction();
+            var z80 = _machine.Cpu;
+            while (z80.State == CpuState.Running)
+                System.Threading.Thread.Sleep(0);
+            return z80;
         }
 
         internal void ShowAssembler()
@@ -1021,10 +1091,14 @@ namespace VzEmulator
         }
 
         //A tokenised BASIC payload into memory, with the pointers the machine's own
-        //file load would have set - the BASIC editor's Tokenise & Load.
+        //file load would have set - the BASIC editor's Tokenise & Load. The CPU is
+        //quieted for the write for the same reason RunBasic quiets it: a program the
+        //machine is mid-way through running must not have its chain rewritten under it.
         internal void LoadBasicProgram(byte[] payload, ushort startAddress)
         {
+            QuietCpu();
             fileHandler.LoadPayload(VzConstants.FileTypeBasic, startAddress, payload);
+            _machine.StartCpuTask();
         }
 
         //A .vz file's header fields and payload, for the editor's Open .vz.

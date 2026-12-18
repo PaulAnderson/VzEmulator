@@ -68,8 +68,13 @@ namespace VzEmulator
         //The table's slots, walked from the given offset: each slot is a header byte of
         //0x80 or above, its low seven bits the keyword's first character, then the bytes
         //below 0x80 that follow spell the rest. A byte below 0x80 where a header belongs
-        //ends the walk - the table is over - as does a bound on the slots, so a table that
-        //runs into whatever follows it in memory stops rather than wandering.
+        //ends the walk - the table is over - as does a header whose low seven bits are
+        //zero: a NUL first character is no keyword, it marks the table's end, and the
+        //bytes past it are whatever the ROM holds next. Reading on into that would put
+        //random ROM data into the vocabulary, and a token's slot number wraps past 128,
+        //so a garbage "keyword" of one character would tokenise as some other character.
+        //A bound on the slots ends the walk too, so a table that runs into whatever
+        //follows it in memory stops rather than wandering.
         private static VzBasicDetokenizer ParseTable(byte[] bytes, int start, int end)
         {
             var entries = new List<string>();
@@ -77,7 +82,7 @@ namespace VzEmulator
             while (at < end && entries.Count < 256)
             {
                 byte header = bytes[at];
-                if (header < 0x80)
+                if (header < 0x80 || (header & 0x7F) == 0)
                     break;
                 var entry = new StringBuilder();
                 entry.Append((char)(header & 0x7F));
