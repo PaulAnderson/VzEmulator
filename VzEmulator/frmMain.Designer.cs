@@ -80,6 +80,9 @@
             this.toggleGraphicsModeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.colourToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.printerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.detachScreenSeparator = new System.Windows.Forms.ToolStripSeparator();
+            this.detachScreenToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.fullscreenScreenToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.audioToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.soundEnabledToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.cassetteSoundToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -90,6 +93,7 @@
             this.showMemoryToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showAssemblerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showBasicEditorToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showBasicDebuggerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -585,7 +589,10 @@
             this.smoothingToolStripMenuItem,
             this.toggleGraphicsModeToolStripMenuItem,
             this.colourToolStripMenuItem,
-            this.printerToolStripMenuItem});
+            this.printerToolStripMenuItem,
+            this.detachScreenSeparator,
+            this.detachScreenToolStripMenuItem,
+            this.fullscreenScreenToolStripMenuItem});
             this.displayToolStripMenuItem.Name = "displayToolStripMenuItem";
             this.displayToolStripMenuItem.Size = new System.Drawing.Size(86, 30);
             this.displayToolStripMenuItem.Text = "Display";
@@ -630,7 +637,26 @@
             this.printerToolStripMenuItem.Size = new System.Drawing.Size(291, 34);
             this.printerToolStripMenuItem.Text = "Printer";
             this.printerToolStripMenuItem.Click += new System.EventHandler(this.printerToolStripMenuItem_Click);
-            // 
+            //
+            // detachScreenSeparator
+            //
+            this.detachScreenSeparator.Name = "detachScreenSeparator";
+            //
+            // detachScreenToolStripMenuItem
+            //
+            this.detachScreenToolStripMenuItem.Name = "detachScreenToolStripMenuItem";
+            this.detachScreenToolStripMenuItem.Size = new System.Drawing.Size(291, 34);
+            this.detachScreenToolStripMenuItem.Text = "Detach screen";
+            this.detachScreenToolStripMenuItem.Click += new System.EventHandler(this.detachScreenToolStripMenuItem_Click);
+            //
+            // fullscreenScreenToolStripMenuItem
+            //
+            this.fullscreenScreenToolStripMenuItem.Enabled = false;
+            this.fullscreenScreenToolStripMenuItem.Name = "fullscreenScreenToolStripMenuItem";
+            this.fullscreenScreenToolStripMenuItem.Size = new System.Drawing.Size(291, 34);
+            this.fullscreenScreenToolStripMenuItem.Text = "Fullscreen screen";
+            this.fullscreenScreenToolStripMenuItem.Click += new System.EventHandler(this.fullscreenScreenToolStripMenuItem_Click);
+            //
             // audioToolStripMenuItem
             // 
             this.audioToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -682,6 +708,7 @@
             this.showMemoryToolStripMenuItem,
             this.showAssemblerToolStripMenuItem,
             this.showBasicEditorToolStripMenuItem,
+            this.showBasicDebuggerToolStripMenuItem,
             this.editDiskToolStripMenuItem,
             this.diskLayoutToolStripMenuItem});
             this.debugToolStripMenuItem.Name = "debugToolStripMenuItem";
@@ -715,6 +742,13 @@
             this.showBasicEditorToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
             this.showBasicEditorToolStripMenuItem.Text = "BASIC Editor...";
             this.showBasicEditorToolStripMenuItem.Click += new System.EventHandler(this.showBasicEditorToolStripMenuItem_Click);
+            //
+            // showBasicDebuggerToolStripMenuItem
+            //
+            this.showBasicDebuggerToolStripMenuItem.Name = "showBasicDebuggerToolStripMenuItem";
+            this.showBasicDebuggerToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
+            this.showBasicDebuggerToolStripMenuItem.Text = "BASIC Debugger...";
+            this.showBasicDebuggerToolStripMenuItem.Click += new System.EventHandler(this.showBasicDebuggerToolStripMenuItem_Click);
             //
             // editDiskToolStripMenuItem
             // 
@@ -1183,6 +1217,7 @@
         private System.Windows.Forms.ToolStripMenuItem showMemoryToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showAssemblerToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showBasicEditorToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showBasicDebuggerToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showFontToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;
@@ -1196,6 +1231,9 @@
         private System.Windows.Forms.ToolStripMenuItem showStatsToolStripMenuItem;
         private VzEmulatorControls.OverlayPanel overlayPanel1;
         private System.Windows.Forms.ToolStripMenuItem printerToolStripMenuItem;
+        private System.Windows.Forms.ToolStripSeparator detachScreenSeparator;
+        private System.Windows.Forms.ToolStripMenuItem detachScreenToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem fullscreenScreenToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem soundTestToneToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem cassetteSoundToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem recordCassetteToWavFileToolStripMenuItem;

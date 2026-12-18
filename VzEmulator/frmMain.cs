@@ -16,7 +16,21 @@ namespace VzEmulator
         private readonly int DefaultWidth = 816;
         private readonly int DefaultHeight = 731;
 
+        //The detachable screen window (F99). frmMain owns its lifecycle: the video
+        //surface and the stats overlay are re-parented into it on detach and back
+        //here on dock, so the render pipeline never notices the move.
+        private frmScreen screenForm;
+        private int pictureBoxDockIndex = -1;
+        private Point overlayDockLocation;
+        private bool _isShuttingDown;
+
         Control IMachineView.RenderControl { get => pictureBox1; }
+
+        //Whether the video surface currently lives in the detached window.
+        public bool IsScreenDetached
+        {
+            get { return screenForm != null && !screenForm.IsDisposed && pictureBox1.Parent == screenForm; }
+        }
 
         void IMachineView.UpdateMCStart(ushort value)
         {
@@ -60,6 +74,10 @@ namespace VzEmulator
         {
             InitializeComponent();
             EnableFileDrop();
+            //Double-clicking the video detaches it; double-clicking the detached
+            //window's video docks it again. Wired here rather than in the designer
+            //to keep designer churn down.
+            pictureBox1.DoubleClick += PictureBox1_DoubleClick;
         }
 
         private void frmMain_Load(object sender, EventArgs e)
@@ -99,6 +117,9 @@ namespace VzEmulator
 
             var statusUpdater = new StatusUpdater(toolStripStatusLabel1);
             Presenter.AttachDriveWatcher(statusUpdater);
+
+            //The screen menu starts in the docked state; nothing persists between runs.
+            UpdateScreenMenuState();
 
             StartEmulation();
         }
@@ -222,6 +243,13 @@ namespace VzEmulator
                 }
             }
 
+            //The close was not cancelled: the detached screen window, if any, must die
+            //while this form's handle still exists, and must not try to re-dock into a
+            //form that is on its way out - hence the flag.
+            _isShuttingDown = true;
+            if (screenForm != null && !screenForm.IsDisposed)
+                screenForm.Close();
+
             //The close was not cancelled: take the RS-232 link down before the form
             //goes, so no transport thread outlives the form it reports to.
             Presenter.ShutdownRs232();
@@ -236,6 +264,106 @@ namespace VzEmulator
         {
             Presenter.KeyUp(e.KeyCode ^ e.KeyData);
             e.Handled = true;
+        }
+
+        //--- Detachable screen window (F99) ---------------------------------------
+        //
+        //Detaching re-parents pictureBox1 (and the stats overlay) into a new
+        //frmScreen. The render pipeline is bound to the control instance, not to this
+        //form - FormsGraphicsPainter subscribes pictureBox1.Paint once and the
+        //renderer scales off whatever client size the current parent gives - so none
+        //of it needs to know the surface moved. WinForms keeps the control's event
+        //handlers (including the drag-drop ones) across a re-parent.
+
+        private void DetachScreen()
+        {
+            if (IsScreenDetached) return;
+
+            //Remember where everything sits so docking can put it back exactly.
+            pictureBoxDockIndex = Controls.GetChildIndex(pictureBox1);
+            overlayDockLocation = overlayPanel1.Location;
+
+            screenForm = new frmScreen(this, Presenter);
+
+            Controls.Remove(pictureBox1);
+            screenForm.Controls.Add(pictureBox1);
+            pictureBox1.Dock = DockStyle.Fill;
+            //A child control does not inherit the form's ContextMenuStrip, so the
+            //right-click menu is hung on the picture box for the duration of the ride.
+            pictureBox1.ContextMenuStrip = screenForm.ContextMenuStrip;
+
+            //The overlay rides along, frontmost over the video, tucked top-right so it
+            //follows resizes of either window.
+            Controls.Remove(overlayPanel1);
+            screenForm.Controls.Add(overlayPanel1);
+            screenForm.Controls.SetChildIndex(overlayPanel1, 0);
+            overlayPanel1.Location = new Point(screenForm.ClientSize.Width - overlayPanel1.Width - 8, 8);
+            overlayPanel1.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            screenForm.Show();
+            UpdateScreenMenuState();
+        }
+
+        //Put the video surface back home, then close the detached window. Called by
+        //the menu, the context menu and the window's own closing sequence.
+        public void DockDetachedScreen()
+        {
+            if (!IsScreenDetached) return;
+            OnScreenFormClosing();
+            //DockDetachedScreen's own re-dock has now happened, so the closing
+            //handler's guard makes this a no-op - no recursion.
+            if (screenForm != null && !screenForm.IsDisposed)
+                screenForm.Close();
+        }
+
+        //Move the surface and overlay from the detached window back to exact
+        //positions in this one. Runs when the detached window is closing, from
+        //whatever end: its X button, a dock request, or the exit sequence (where the
+        //shutdown flag makes this a no-op and the surface simply goes with us).
+        internal void OnScreenFormClosing()
+        {
+            if (_isShuttingDown) return;
+            if (screenForm == null || pictureBox1.Parent != screenForm) return;
+
+            screenForm.Controls.Remove(pictureBox1);
+            pictureBox1.ContextMenuStrip = null;
+            Controls.Add(pictureBox1);
+            Controls.SetChildIndex(pictureBox1, pictureBoxDockIndex);
+            pictureBox1.Dock = DockStyle.Fill;
+
+            screenForm.Controls.Remove(overlayPanel1);
+            Controls.Add(overlayPanel1);
+            Controls.SetChildIndex(overlayPanel1, 0);
+            overlayPanel1.Location = overlayDockLocation;
+
+            screenForm = null;
+            UpdateScreenMenuState();
+        }
+
+        private void UpdateScreenMenuState()
+        {
+            var detached = IsScreenDetached;
+            detachScreenToolStripMenuItem.Text = detached ? "Dock screen" : "Detach screen";
+            detachScreenToolStripMenuItem.Checked = detached;
+            fullscreenScreenToolStripMenuItem.Enabled = detached;
+        }
+
+        private void detachScreenToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (IsScreenDetached) DockDetachedScreen();
+            else DetachScreen();
+        }
+
+        private void PictureBox1_DoubleClick(object sender, EventArgs e)
+        {
+            if (IsScreenDetached) DockDetachedScreen();
+            else DetachScreen();
+        }
+
+        private void fullscreenScreenToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (!IsScreenDetached) DetachScreen();
+            screenForm?.ToggleFullscreen();
         }
 
         private void Button_PreviewKeyDown(object sender, PreviewKeyDownEventArgs e)
@@ -916,6 +1044,9 @@ namespace VzEmulator
 
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            //Defensive: the FormClosing path sets this too, but the detached window
+            //must never try to re-dock while the app is exiting.
+            _isShuttingDown = true;
             Application.Exit();
         }
 
