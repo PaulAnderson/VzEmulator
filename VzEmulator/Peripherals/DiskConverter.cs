@@ -241,7 +241,7 @@ namespace VzEmulator.Peripherals
         //How many tracks the disk itself says it has, read from the disk parameter block
         //in track 0's sixteenth sector. Zero - an unformatted or unreadable track 0, or
         //the stock setting - means the stock forty.
-        private static int DeclaredTracks(Disk probe)
+        internal static int DeclaredTracks(Disk probe)
         {
             foreach (var sector in probe.FindSoftSectors(true))
             {

@@ -42,6 +42,7 @@
             this.reformatDiskSectorsInDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.convertDiskImagePartialToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.validateDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.extractVzProgramsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.reinterleaveDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.browseDiskImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -53,7 +54,9 @@
             this.openMemoryImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveMemoryImageToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.testPreviewFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.recentFilesToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.diskSettingsSeparatorToolStripMenuItem = new System.Windows.Forms.ToolStripSeparator();
+            this.validateDisksOnMountToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.autosaveDiskWritesToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.logSectorChangesToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.chooseSectorLogFileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -170,6 +173,7 @@
             this.reformatDiskSectorsInDrive2ToolStripMenuItem,
             this.convertDiskImageToolStripMenuItem,
             this.convertDiskImagePartialToolStripMenuItem,
+            this.validateDiskImageToolStripMenuItem,
             this.extractVzProgramsToolStripMenuItem,
             this.reinterleaveDiskImageToolStripMenuItem,
             this.browseDiskImageToolStripMenuItem,
@@ -181,7 +185,9 @@
             this.openMemoryImageToolStripMenuItem,
             this.saveMemoryImageToolStripMenuItem,
             this.testPreviewFileToolStripMenuItem,
+            this.recentFilesToolStripMenuItem,
             this.diskSettingsSeparatorToolStripMenuItem,
+            this.validateDisksOnMountToolStripMenuItem,
             this.autosaveDiskWritesToolStripMenuItem,
             this.logSectorChangesToolStripMenuItem,
             this.chooseSectorLogFileToolStripMenuItem,
@@ -291,6 +297,15 @@
             this.convertDiskImagePartialToolStripMenuItem.ToolTipText = "Same conversion, for a capture that is not a complete disk: the sectors that were found are written and what was dropped is listed.";
             this.convertDiskImagePartialToolStripMenuItem.Click += new System.EventHandler(this.convertDiskImagePartialToolStripMenuItem_Click);
             //
+            // validateDiskImageToolStripMenuItem
+            //
+            this.validateDiskImageToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
+            this.validateDiskImageToolStripMenuItem.Name = "validateDiskImageToolStripMenuItem";
+            this.validateDiskImageToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.validateDiskImageToolStripMenuItem.Text = "Validate disk image";
+            this.validateDiskImageToolStripMenuItem.ToolTipText = "Check a .dsk disk image or .scp flux capture before mounting it, and list what is wrong: tracks out of range, missing sectors, duplicate sector numbers, failed checksums, and sectors the scan cannot place.";
+            this.validateDiskImageToolStripMenuItem.Click += new System.EventHandler(this.validateDiskImageToolStripMenuItem_Click);
+            //
             // extractVzProgramsToolStripMenuItem
             //
             this.extractVzProgramsToolStripMenuItem.Image = global::VzEmulator.Properties.Resources.SaveDiskImage2;
@@ -390,10 +405,27 @@
             this.testPreviewFileToolStripMenuItem.ToolTipText = "Open a folder of .vz files with quick preview";
             this.testPreviewFileToolStripMenuItem.Click += new System.EventHandler(this.testPreviewFileToolStripMenuItem_Click);
             //
+            // recentFilesToolStripMenuItem
+            //
+            this.recentFilesToolStripMenuItem.Name = "recentFilesToolStripMenuItem";
+            this.recentFilesToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.recentFilesToolStripMenuItem.Text = "Recent Files";
+            this.recentFilesToolStripMenuItem.ToolTipText = "Reopen a recently used disk image, program, memory image or ROM";
+            this.recentFilesToolStripMenuItem.DropDownOpening += new System.EventHandler(this.recentFilesToolStripMenuItem_DropDownOpening);
+            //
             // diskSettingsSeparatorToolStripMenuItem
             //
             this.diskSettingsSeparatorToolStripMenuItem.Name = "diskSettingsSeparatorToolStripMenuItem";
             this.diskSettingsSeparatorToolStripMenuItem.Size = new System.Drawing.Size(353, 6);
+            //
+            // validateDisksOnMountToolStripMenuItem
+            //
+            this.validateDisksOnMountToolStripMenuItem.CheckOnClick = true;
+            this.validateDisksOnMountToolStripMenuItem.Name = "validateDisksOnMountToolStripMenuItem";
+            this.validateDisksOnMountToolStripMenuItem.Size = new System.Drawing.Size(356, 34);
+            this.validateDisksOnMountToolStripMenuItem.Text = "Validate Disks on Mount";
+            this.validateDisksOnMountToolStripMenuItem.ToolTipText = "Check a disk image before it mounts and list what is wrong, so a damaged image fails here instead of deep inside a load";
+            this.validateDisksOnMountToolStripMenuItem.Click += new System.EventHandler(this.validateDisksOnMountToolStripMenuItem_Click);
             //
             // autosaveDiskWritesToolStripMenuItem
             //
@@ -1130,6 +1162,7 @@
         private System.Windows.Forms.ToolStripMenuItem mountFolderAsDiskInDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsInDrive2ToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openvzFileToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem recentFilesToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveBasicProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem saveMachinecodeProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openMemoryImageToolStripMenuItem;
@@ -1181,6 +1214,7 @@
         private System.Windows.Forms.ToolStripMenuItem reformatDiskSectorsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem convertDiskImagePartialToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem validateDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem extractVzProgramsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem reinterleaveDiskImageToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem browseDiskImageToolStripMenuItem;
@@ -1189,6 +1223,7 @@
         private System.Windows.Forms.ToolStripMenuItem editDiskToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem testPreviewFileToolStripMenuItem;
         private System.Windows.Forms.ToolStripSeparator diskSettingsSeparatorToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem validateDisksOnMountToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem autosaveDiskWritesToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem logSectorChangesToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem chooseSectorLogFileToolStripMenuItem;

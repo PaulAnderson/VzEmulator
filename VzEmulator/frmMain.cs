@@ -79,6 +79,7 @@ namespace VzEmulator
             //The menu reflects the persisted preferences, and the closing prompt is
             //subscribed here rather than in the designer to keep designer churn down.
             autosaveDiskWritesToolStripMenuItem.Checked = EmulatorSettings.AutosaveDisks;
+            validateDisksOnMountToolStripMenuItem.Checked = EmulatorSettings.ValidateDisksOnMount;
             logSectorChangesToolStripMenuItem.Checked = EmulatorSettings.LogSectorChanges;
 
             //The RS-232 checkbox mirrors the persisted setting, and peer connect/
@@ -109,6 +110,30 @@ namespace VzEmulator
             //without a file is simply skipped.
             Presenter.SetAutosave(autosaveDiskWritesToolStripMenuItem.Checked);
             Toast(autosaveDiskWritesToolStripMenuItem.Checked ? "Autosave enabled: sector writes go back to each disk's file" : "Autosave disabled: disks are saved by hand");
+        }
+
+        private void validateDisksOnMountToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            EmulatorSettings.ValidateDisksOnMount = validateDisksOnMountToolStripMenuItem.Checked;
+            Toast(validateDisksOnMountToolStripMenuItem.Checked ? "Disks are checked before they mount" : "Disks mount without being checked");
+        }
+
+        //Check a disk image file without mounting it 
+        private void validateDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            var openDlg = new OpenFileDialog() { AddExtension = true, DefaultExt = "dsk", Filter = "Disk and flux images (*.dsk, *.scp)|*.dsk;*.scp" };
+            if (openDlg.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+            try
+            {
+                toolStripStatusLabel1.Text = Presenter.ValidateDiskImage(openDlg.FileName);
+            }
+            catch (Exception ex)
+            {
+                Toast(ex.Message);
+            }
         }
 
         //The RS-232 menu toggle's whole job: persist the checkbox, arm or disarm the
@@ -342,7 +367,12 @@ namespace VzEmulator
         {
             var status = Presenter.LoadDiskImage(path, driveNo);
             if (status != null)
+            {
                 toolStripStatusLabel1.Text = status;
+                //A null status means the user called off an import, so there is
+                //nothing to remember; remember which drive it went into.
+                EmulatorSettings.AddRecentFile(path, EmulatorSettings.RecentFileKind.Disk, driveNo);
+            }
         }
 
         private void saveDiskImageToolStripMenuItem_Click(object sender, EventArgs e)
@@ -579,6 +609,7 @@ namespace VzEmulator
                 Presenter.LoadImage(dlg.FileName);
                 var fileName = Path.GetFileName(dlg.FileName);
                 toolStripStatusLabel1.Text = $"Opened memory image {fileName} ";
+                EmulatorSettings.AddRecentFile(dlg.FileName, EmulatorSettings.RecentFileKind.Image, 0);
             }
         }
 
@@ -614,6 +645,66 @@ namespace VzEmulator
 
             var fileName = Path.GetFileName(path);
             toolStripStatusLabel1.Text = $"Opened program {fileName} ";
+            EmulatorSettings.AddRecentFile(path, EmulatorSettings.RecentFileKind.Vz, 0);
+        }
+
+        //The File -> Recent Files submenu is rebuilt every time it opens, so a file
+        //deleted since the last open has vanished by the time it is seen.
+        private void recentFilesToolStripMenuItem_DropDownOpening(object sender, EventArgs e)
+        {
+            recentFilesToolStripMenuItem.DropDownItems.Clear();
+            var files = EmulatorSettings.GetRecentFiles();
+            foreach (var file in files)
+            {
+                var item = new ToolStripMenuItem(Path.GetFileName(file.Path))
+                {
+                    ToolTipText = file.Path,
+                    Tag = file
+                };
+                item.Click += recentFileItem_Click;
+                recentFilesToolStripMenuItem.DropDownItems.Add(item);
+            }
+
+            var clear = new ToolStripMenuItem("Clear Recent") { Enabled = files.Count > 0 };
+            clear.Click += delegate { EmulatorSettings.ClearRecentFiles(); };
+            recentFilesToolStripMenuItem.DropDownItems.Add(clear);
+        }
+
+        private void recentFileItem_Click(object sender, EventArgs e)
+        {
+            var entry = (EmulatorSettings.RecentFileEntry)((ToolStripMenuItem)sender).Tag;
+            OpenRecentFile(entry);
+        }
+
+        //Replay a remembered open: the same action the file was opened with - the
+        //drive it mounted in, the program loaded, the ROM slot preset.
+        private void OpenRecentFile(EmulatorSettings.RecentFileEntry entry)
+        {
+            try
+            {
+                switch (entry.Kind)
+                {
+                    case EmulatorSettings.RecentFileKind.Disk:
+                        MountDiskImage(entry.Path, entry.Context);
+                        break;
+                    case EmulatorSettings.RecentFileKind.Vz:
+                        OpenVzProgram(entry.Path);
+                        break;
+                    case EmulatorSettings.RecentFileKind.Image:
+                        Presenter.LoadImage(entry.Path);
+                        toolStripStatusLabel1.Text = $"Opened memory image {Path.GetFileName(entry.Path)} ";
+                        EmulatorSettings.AddRecentFile(entry.Path, EmulatorSettings.RecentFileKind.Image, 0);
+                        break;
+                    case EmulatorSettings.RecentFileKind.Rom:
+                        ShowRomSlots(entry.Context, entry.Path);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                //The file may have moved or gone away since it was remembered.
+                Toast(ex.Message);
+            }
         }
 
         //Drag a file onto the window to open it. WinForms drag events do not bubble: the
@@ -888,11 +979,21 @@ namespace VzEmulator
 
         private void romsToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            ShowRomSlots();
+        }
+
+        //Open the ROM Sockets window. Optionally preset one slot to a file - that is
+        //what a recent ROM replays: the window opens with the slot filled in, ready
+        //for the user to Apply & Reset in their own time, exactly like browsing.
+        private void ShowRomSlots(int? presetSlot = null, string presetPath = null)
+        {
             var frm = new frmRomSlots();
             frm.Presenter = Presenter;
             frm.DosRomMenuItem = dosRomToolStripMenuItem;
             frm.StatusCallback = Toast;
             frm.Show();
+            if (presetSlot.HasValue && presetPath != null)
+                frm.PresetRomSlot(presetSlot.Value, presetPath);
         }
 
         private void pOKE307770ToolStripMenuItem_Click(object sender, EventArgs e)

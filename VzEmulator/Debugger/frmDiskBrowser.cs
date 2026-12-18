@@ -319,7 +319,7 @@ namespace VzEmulator.Debugger
                             {
                                 var sb = new StringBuilder();
                                 foreach (var line in lines)
-                                    sb.AppendLine($"{line.LineNumber,5} {line.Body}");
+                                    sb.AppendLine($"{line.LineNumber} {line.Body}");
                                 if (unterminated)
                                     sb.AppendLine("\n[Note: last line continues into next sector]");
                                 previewPane.Text = sb.ToString();

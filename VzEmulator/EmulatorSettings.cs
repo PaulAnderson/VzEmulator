@@ -54,6 +54,9 @@ namespace VzEmulator
             {
                 try
                 {
+                    //On a fresh profile the folder may not exist yet, and WriteAllLines
+                    //does not create it - without this nothing would ever persist.
+                    Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
                     var lines = new List<string>();
                     foreach (var pair in values)
                         lines.Add(pair.Key + "=" + pair.Value);
@@ -98,6 +101,14 @@ namespace VzEmulator
         {
             get { return GetBool("AutosaveDisks", true); }
             set { Load(); lock (settingsLock) { values["AutosaveDisks"] = value ? "true" : "false"; } Save(); }
+        }
+
+        //Whether a disk mounted from a file is checked before it mounts. On by
+        //default; when off the loader behaves the way it has always behaved.
+        public static bool ValidateDisksOnMount
+        {
+            get { return GetBool("ValidateDisksOnMount", true); }
+            set { Load(); lock (settingsLock) { values["ValidateDisksOnMount"] = value ? "true" : "false"; } Save(); }
         }
 
         //Whether completed sector writes are journaled, old and new contents in hex.
@@ -204,6 +215,165 @@ namespace VzEmulator
                 if (text.Length > 65536) text = text.Substring(0, 65536);
                 Load(); lock (settingsLock) { values["BasicEditorSource"] = text; } Save();
             }
+        }
+
+        //Recently opened files, most recent first, kept across sessions. One key per
+        //slot - Recent0 to Recent9 - each holding "escapedPath|kind|context". The path
+        //is URI-escaped so the pipe delimiter can never appear inside it (Windows
+        //allows pipes in file names); the context is the drive number for a disk, the
+        //ROM socket number for a ROM, and 0 otherwise.
+        public enum RecentFileKind { Disk, Vz, Image, Rom }
+
+        public struct RecentFileEntry
+        {
+            public string Path { get; private set; }
+            public RecentFileKind Kind { get; private set; }
+            public int Context { get; private set; }
+
+            public RecentFileEntry(string path, RecentFileKind kind, int context)
+            {
+                Path = path;
+                Kind = kind;
+                Context = context;
+            }
+        }
+
+        //How many files the list remembers. Opening an eleventh evicts the oldest.
+        public const int RecentFileCount = 10;
+
+        //Remember a file as the most recently opened one. Re-opening a file already on
+        //the list moves it to the front with the new kind and context. Like everything
+        //here, this never throws: a bad path or an unwritable settings file simply
+        //leaves the list as it was.
+        public static void AddRecentFile(string path, RecentFileKind kind, int context)
+        {
+            Load();
+            lock (settingsLock)
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(path)) return;
+                    var normalized = NormalizeRecentPath(path);
+                    if (normalized == null) return;
+
+                    //Drop any existing entry for the same file, then shift the rest
+                    //down to make room at the front.
+                    var survivors = new List<RecentFileEntry>();
+                    for (var i = 0; i < RecentFileCount; i++)
+                    {
+                        var entry = DecodeRecent(GetString("Recent" + i, null));
+                        if (!entry.HasValue) continue;
+                        //The same file re-opened elsewhere: the new entry below
+                        //replaces it, whatever kind or context it had.
+                        if (NormalizeRecentPath(entry.Value.Path) == normalized) continue;
+                        survivors.Add(entry.Value);
+                        if (survivors.Count == RecentFileCount - 1) break;
+                    }
+
+                    var ordered = new List<RecentFileEntry> { new RecentFileEntry(normalized, kind, context) };
+                    ordered.AddRange(survivors);
+                    for (var i = 0; i < RecentFileCount; i++)
+                    {
+                        if (i < ordered.Count) values["Recent" + i] = EncodeRecent(ordered[i]);
+                        else values.Remove("Recent" + i);
+                    }
+                    Save();
+                }
+                catch
+                {
+                    //A file that cannot be remembered is simply not remembered.
+                }
+            }
+        }
+
+        //The remembered files, most recent first. Entries whose file no longer exists
+        //are dropped, and the list is rewritten so they do not linger.
+        public static List<RecentFileEntry> GetRecentFiles()
+        {
+            var files = new List<RecentFileEntry>();
+            var dropped = false;
+            for (var i = 0; i < RecentFileCount; i++)
+            {
+                var entry = DecodeRecent(GetString("Recent" + i, null));
+                if (!entry.HasValue)
+                {
+                    dropped = true; //a corrupt slot is cleaned up too
+                    continue;
+                }
+                if (!File.Exists(entry.Value.Path))
+                {
+                    dropped = true;
+                    continue;
+                }
+                files.Add(entry.Value);
+            }
+            if (dropped) RewriteRecentSlots(files);
+            return files;
+        }
+
+        //Forget everything.
+        public static void ClearRecentFiles()
+        {
+            Load();
+            lock (settingsLock)
+            {
+                for (var i = 0; i < RecentFileCount; i++)
+                    values.Remove("Recent" + i);
+                Save();
+            }
+        }
+
+        //Rewrite the Recent0..9 keys from a compacted list and persist.
+        private static void RewriteRecentSlots(List<RecentFileEntry> files)
+        {
+            lock (settingsLock)
+            {
+                for (var i = 0; i < RecentFileCount; i++)
+                {
+                    if (i < files.Count) values["Recent" + i] = EncodeRecent(files[i]);
+                    else values.Remove("Recent" + i);
+                }
+                Save();
+            }
+        }
+
+        //The absolute path an entry is compared and stored by, or null when the path
+        //is unusable (GetFullPath throws on illegal characters, which must not escape).
+        private static string NormalizeRecentPath(string path)
+        {
+            try { return Path.GetFullPath(path); }
+            catch { return null; }
+        }
+
+        private static string EncodeRecent(RecentFileEntry entry)
+        {
+            return Uri.EscapeDataString(entry.Path) + "|" + entry.Kind + "|" + entry.Context;
+        }
+
+        //Decode one stored value, or null when it is malformed - a corrupt slot is
+        //simply dropped, never an error.
+        private static RecentFileEntry? DecodeRecent(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            var first = text.IndexOf('|');
+            if (first <= 0) return null;
+            var rest = text.Substring(first + 1);
+            var second = rest.IndexOf('|');
+            if (second <= 0) return null;
+
+            string path;
+            try { path = Uri.UnescapeDataString(text.Substring(0, first)); }
+            catch { return null; }
+
+            RecentFileKind kind;
+            var kindText = rest.Substring(0, second);
+            if (!Enum.TryParse(kindText, out kind)) return null;
+            if (!Enum.IsDefined(typeof(RecentFileKind), kind)) return null;
+
+            int context;
+            if (!int.TryParse(rest.Substring(second + 1), out context)) return null;
+
+            return new RecentFileEntry(path, kind, context);
         }
     }
 }

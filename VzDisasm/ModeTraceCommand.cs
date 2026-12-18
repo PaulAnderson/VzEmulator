@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Threading;
-using M6847;
 using VzEmulator;
 using VzEmulator.Peripherals;
 using VzEmulator.Screen;

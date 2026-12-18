@@ -135,8 +135,13 @@ namespace VzEmulator
 
             List<string> errors;
             //The payload's line pointers are absolute, so they chain from the address
-            //Tokenise & Load will place the payload at.
-            payload = tokenizer.TokenizeLines(txtSource.Lines, _presenter.BasicProgramStart, out errors);
+            //Tokenise & Load will place the payload at. Whitespace pasted or typed
+            //before a line's number - a tab, a run of spaces - is trimmed off here so
+            //the number is found; nothing inside a line is touched.
+            var textLines = new List<string>(txtSource.Lines.Length);
+            foreach (var rawLine in txtSource.Lines)
+                textLines.Add(rawLine.TrimStart());
+            payload = tokenizer.TokenizeLines(textLines, _presenter.BasicProgramStart, out errors);
             if (errors.Count > 0)
             {
                 lblStatus.Text = errors[0] + (errors.Count > 1

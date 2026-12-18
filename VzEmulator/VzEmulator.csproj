@@ -96,6 +96,12 @@
     <Compile Include="frmFlatDiskImport.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="frmDiskValidation.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="frmDiskValidation.Designer.cs">
+      <DependentUpon>frmDiskValidation.cs</DependentUpon>
+    </Compile>
     <Compile Include="VzExtractor.cs" />
     <Compile Include="Controls\OverlayPanel.cs">
       <SubType>Component</SubType>
@@ -192,6 +198,7 @@
     <Compile Include="Peripherals\FluxDrive.cs" />
     <Compile Include="Peripherals\ScpImage.cs" />
     <Compile Include="Peripherals\DiskConverter.cs" />
+    <Compile Include="Peripherals\DiskImageValidator.cs" />
     <Compile Include="Peripherals\Drive.cs" />
     <Compile Include="Peripherals\SectorChangeLog.cs" />
     <Compile Include="Peripherals\IPeripheral.cs" />

@@ -163,7 +163,8 @@ namespace VzEmulator
                 dialog.Filter = "ROM files (*.rom;*.bin;*.u12;*.ic2;*.ic3;*.v21)|*.rom;*.bin;*.u12;*.ic2;*.ic3;*.v21|All files (*.*)|*.*";
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                     return;
-                SetSlot(slot, dialog.FileName);
+                if (SetSlot(slot, dialog.FileName))
+                    EmulatorSettings.AddRecentFile(dialog.FileName, EmulatorSettings.RecentFileKind.Rom, slot);
             }
         }
 
@@ -173,7 +174,10 @@ namespace VzEmulator
             SetSlot(button == clearMainButton ? 0 : button == clearDosButton ? 1 : 2, null);
         }
 
-        private void SetSlot(int slot, string fileName)
+        //Point a socket at a file (null to clear it). True when the assignment took,
+        //false when the file could not be read - the caller uses that to decide
+        //whether to remember the file.
+        private bool SetSlot(int slot, string fileName)
         {
             try
             {
@@ -188,8 +192,19 @@ namespace VzEmulator
             catch (Exception ex)
             {
                 errorLabel.Text = ex.Message;
+                return false;
             }
             RefreshSlots();
+            return true;
+        }
+
+        //Fill a socket from outside - this is how a recent ROM replays: the window
+        //opens with the slot already pointing at the remembered file. The Presenter
+        //must be set before this is called, as with the other properties.
+        public void PresetRomSlot(int slot, string fileName)
+        {
+            if (SetSlot(slot, fileName))
+                EmulatorSettings.AddRecentFile(fileName, EmulatorSettings.RecentFileKind.Rom, slot);
         }
 
         private void LoadDosCheckBox_CheckedChanged(object sender, EventArgs e)

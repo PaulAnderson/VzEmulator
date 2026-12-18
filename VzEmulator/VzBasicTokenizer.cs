@@ -110,8 +110,8 @@ namespace VzEmulator
             {
                 lineIndex++;
                 var line = (text ?? "").TrimEnd('\r', '\n');
-                if (line.Trim().Length == 0)
-                    continue;       // blank lines carry nothing for the machine
+                if (line.Trim().Length == 0) 
+                    continue;       // ignore blank lines - if a blank line is wanted in a basic program,the REM keyword is used.
                 var result = TokenizeLine(line, lineIndex, errors);
                 if (result == null)
                     continue;       // the error is already in the list
@@ -163,16 +163,19 @@ namespace VzEmulator
             int at = 0;
             while (at < text.Length && text[at] == ' ')
                 at++;
+            //Where the digits begin: the number is the run from here, not from the
+            //start of the line - leading spaces are not part of it.
+            int numberStart = at;
             while (at < text.Length && text[at] >= '0' && text[at] <= '9')
                 at++;
-            if (at == 0)
+            if (at == numberStart)
             {
                 errors.Add(string.Format("Line {0}: no line number - skipped: {1}", lineIndex, Trim(text)));
                 return null;
             }
             int lineNumber = 0;
             bool overflow = false;
-            for (int i = 0; i < at; i++)
+            for (int i = numberStart; i < at; i++)
             {
                 //63999 is the machine's own ceiling on a line number.
                 unchecked { lineNumber = lineNumber * 10 + (text[i] - '0'); }

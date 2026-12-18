@@ -186,6 +186,9 @@
             //
             //chkDecoded
             //
+            //Belongs to the byte view, which is the only mode it changes, so like the code view's
+            //controls it starts hidden and the byte view's constructor shows it. The box and the
+            //Ctrl+D shortcut both go through the form's SetDecodedMode.
             //
             this.chkDecoded.AutoSize = true;
             this.chkDecoded.Font = new System.Drawing.Font("Consolas", 10.125F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
