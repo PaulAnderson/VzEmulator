@@ -21,9 +21,13 @@ namespace VzEmulator.Screen
         public GraphicsModeRenderer(byte[] Memory, ushort VideoMemoryStartAddress)
             : base(Memory, VideoMemoryStartAddress)
         {
-            (Width, Height) = (128, 64); 
+            (Width, Height) = (128, 64);
             SetUpGraphicsBitmap();
         }
+
+        //The active mode's pixel aspect, refreshed by SetUpGraphicsMode on every
+        //render - off-screen presenters read it after Render to stretch correctly.
+        public override float PixelAspectRatio { get { return AspectRatio; } }
 
         private void SetUpGraphicsBitmap()
         {

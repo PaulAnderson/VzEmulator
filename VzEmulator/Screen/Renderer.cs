@@ -17,6 +17,13 @@ namespace VzEmulator.Screen
         protected virtual int Height { get; set; }
         protected const float AspectRatio = 1;
 
+        //The vertical stretch the current mode applies to its pixels - the factor
+        //ScaleToFill multiplies scaleX by. GraphicsModeRenderer overrides it with
+        //the active mode's value, so an off-screen presenter (the VNC pump) can
+        //reproduce the stretch CopyGraphicsBitmap gives the window instead of
+        //pasting the raw mode bitmap 1:1 into a corner.
+        public virtual float PixelAspectRatio { get { return AspectRatio; } }
+
         public bool UseFixedScale { get; set; }
         public int FixedScale { get; set; }
         public bool UseSmoothing { get; set; }

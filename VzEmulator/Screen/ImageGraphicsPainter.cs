@@ -11,7 +11,14 @@ namespace VzEmulator.Screen
 {
     internal class ImageGraphicsPainter : GraphicsPainter
     {
-        public ImageGraphicsPainter(byte[] VideoMemory, ILatchValue outputLatch, int RenderStartAddress, ILatchValue extendedGraphicsLatch = null) 
+        //The pixel aspect of whichever renderer produced the last image - graphics
+        //modes stretch vertically per mode, text mode doesn't. The renderers' own
+        //aspect values go stale when the other mode is active (SetUpGraphicsMode
+        //only runs on a graphics render), so off-screen presenters read this
+        //instead of querying a renderer directly.
+        public float CurrentPixelAspectRatio { get; private set; }
+
+        public ImageGraphicsPainter(byte[] VideoMemory, ILatchValue outputLatch, int RenderStartAddress, ILatchValue extendedGraphicsLatch = null)
             : base(VideoMemory, outputLatch, RenderStartAddress, extendedGraphicsLatch)
         {
 
@@ -25,12 +32,15 @@ namespace VzEmulator.Screen
             {
                 //todo scale pixels
                 var bitmap = GraphicsModeRenderer.Render(null, ExtendedGraphicsMode);
+                CurrentPixelAspectRatio = GraphicsModeRenderer.PixelAspectRatio;
 
                 return bitmap.Clone(new Rectangle(0, 0, bitmap.Width, bitmap.Height), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             }
             else
             {
-                return TextModeRenderer.Render(null, ExtendedGraphicsMode);
+                var bitmap = TextModeRenderer.Render(null, ExtendedGraphicsMode);
+                CurrentPixelAspectRatio = TextModeRenderer.PixelAspectRatio;
+                return bitmap;
             }
         }
     }
