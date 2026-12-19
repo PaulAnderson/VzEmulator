@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Windows.Forms;
+using VzEmulator.Vnc;
 
 namespace VzEmulator
 {
@@ -9,8 +10,16 @@ namespace VzEmulator
         /// The main entry point for the application.
         /// </summary>
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            //Headless VNC mode: no window at all, the screen goes out over TCP.
+            var options = CliOptions.Parse(args);
+            if (options.Headless)
+            {
+                Environment.ExitCode = HeadlessVncRunner.Run(options.VncBind, options.VncPort, options.ProgramFile);
+                return;
+            }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var form = new frmMain();
