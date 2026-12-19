@@ -113,6 +113,20 @@ namespace VzEmulator
             if (virtualRs232ToolStripMenuItem.Checked)
                 ApplyRs232Toggle();
 
+            vncServerToolStripMenuItem.Checked = EmulatorSettings.VncEnabled;
+            Presenter.VncClientConnected += description => OnVncThreadSafe(() =>
+            {
+                toolStripStatusLabel2.Text = "VNC client: " + description;
+                Toast("VNC client connected from " + description);
+            });
+            Presenter.VncClientDisconnected += () => OnVncThreadSafe(() =>
+            {
+                toolStripStatusLabel2.Text = "";
+                Toast("VNC client disconnected");
+            });
+            if (vncServerToolStripMenuItem.Checked)
+                ApplyVncToggle();
+
             FormClosing += frmMain_FormClosing;
 
             var statusUpdater = new StatusUpdater(toolStripStatusLabel1);
@@ -172,6 +186,30 @@ namespace VzEmulator
         private void virtualRs232ToolStripMenuItem_Click(object sender, EventArgs e)
         {
             ApplyRs232Toggle();
+        }
+
+        {
+            var enabled = vncServerToolStripMenuItem.Checked;
+            EmulatorSettings.VncEnabled = enabled;
+            if (!Presenter.SetVncEnabled(enabled))
+            {
+                vncServerToolStripMenuItem.Checked = false;
+                Toast($"Could not start the VNC server on {EmulatorSettings.VncBind}:{EmulatorSettings.VncPort}");
+                return;
+            }
+            Toast(enabled ? $"VNC server listening on {EmulatorSettings.VncBind}:{EmulatorSettings.VncPort}" : "VNC server stopped");
+        }
+
+        private void vncServerToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            ApplyVncToggle();
+        }
+
+        private void OnVncThreadSafe(Action action)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            if (InvokeRequired) BeginInvoke(action);
+            else action();
         }
 
         private void logSectorChangesToolStripMenuItem_Click(object sender, EventArgs e)
@@ -250,9 +288,11 @@ namespace VzEmulator
             if (screenForm != null && !screenForm.IsDisposed)
                 screenForm.Close();
 
-            //The close was not cancelled: take the RS-232 link down before the form
-            //goes, so no transport thread outlives the form it reports to.
+            //The close was not cancelled: take the RS-232 link and the VNC server
+            //down before the form goes, so no transport thread outlives the form it
+            //reports to.
             Presenter.ShutdownRs232();
+            Presenter.ShutdownVnc();
         }
 
         private void Form1_KeyDown(object sender, KeyEventArgs e)

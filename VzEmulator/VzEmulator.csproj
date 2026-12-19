@@ -177,6 +177,13 @@
     <Compile Include="Peripherals\Rs232Link.cs" />
     <Compile Include="Peripherals\Rs232Device.cs" />
     <Compile Include="Peripherals\AudioOut.cs" />
+    <Compile Include="Peripherals\VzKeyTable.cs" />
+    <Compile Include="Vnc\CliOptions.cs" />
+    <Compile Include="Vnc\HeadlessVncRunner.cs" />
+    <Compile Include="Vnc\RealtimeClockPacer.cs" />
+    <Compile Include="Vnc\VncController.cs" />
+    <Compile Include="Vnc\VncServer.cs" />
+    <Compile Include="Vnc\X11KeysymMapper.cs" />
     <Compile Include="Peripherals\SoundPlayerWrapper.cs">
       <SubType>Component</SubType>
     </Compile>

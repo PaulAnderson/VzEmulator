@@ -101,16 +101,28 @@ namespace VzEmulator.Peripherals
 
             ((IClockSynced)this).ClockFrequency =  VzConstants.ClockFrequencyMhz; //Set clock frequency to default, ensure targetTStates is set.
 
-            var source = new WriteableBufferingSource(new WaveFormat(samplesPerSecond, 8, 1, AudioEncoding.Pcm)) { FillWithZeros = true };
-            var soundOut = GetSoundOut();
-            soundOut.Initialize(source);
-            soundOut.Play();
+            //An audio-less host (a headless VNC session, a server box) throws
+            //here when the device is created; keep the Machine constructible
+            //anyway by disabling clock sync, which makes
+            //ReadAndSyncronizeSound return immediately - SpeakerWriter is
+            //never touched on that path.
+            try
+            {
+                var source = new WriteableBufferingSource(new WaveFormat(samplesPerSecond, 8, 1, AudioEncoding.Pcm)) { FillWithZeros = true };
+                var soundOut = GetSoundOut();
+                soundOut.Initialize(source);
+                soundOut.Play();
 
-            SpeakerWriter = source;
+                SpeakerWriter = source;
 
-            //Prefill buffer
-            byte[] fillBuffer = Enumerable.Repeat((byte)0x7F, targetBufferLength*2).ToArray();
-            SpeakerWriter.Write(fillBuffer, 0, fillBuffer.Length);
+                //Prefill buffer
+                byte[] fillBuffer = Enumerable.Repeat((byte)0x7F, targetBufferLength*2).ToArray();
+                SpeakerWriter.Write(fillBuffer, 0, fillBuffer.Length);
+            }
+            catch (Exception)
+            {
+                clockSyncEnabled = false;
+            }
 
             //Test writing to wav file
             //CassetteWriter = new WaveWriter("test.wav", new WaveFormat(samplesPerSecond, 8, 1, AudioEncoding.Pcm));

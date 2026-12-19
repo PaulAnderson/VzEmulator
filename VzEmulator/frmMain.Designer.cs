@@ -74,6 +74,7 @@
             this.execMachinecodeProgramToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.romsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.virtualRs232ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.vncServerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.displayToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.integerScalingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.smoothingToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -527,7 +528,8 @@
             this.unPauseToolStripMenuItem,
             this.execMachinecodeProgramToolStripMenuItem,
             this.romsToolStripMenuItem,
-            this.virtualRs232ToolStripMenuItem});
+            this.virtualRs232ToolStripMenuItem,
+            this.vncServerToolStripMenuItem});
             this.emulationToolStripMenuItem.Name = "emulationToolStripMenuItem";
             this.emulationToolStripMenuItem.Size = new System.Drawing.Size(107, 30);
             this.emulationToolStripMenuItem.Text = "Emulation";
@@ -581,7 +583,16 @@
             this.virtualRs232ToolStripMenuItem.Text = "Virtual RS-232";
             this.virtualRs232ToolStripMenuItem.ToolTipText = "Bridge the RS-232 cartridge (loaded in the extra ROM socket) to a TCP socket: a terminal such as netcat or PuTTY is the far end";
             this.virtualRs232ToolStripMenuItem.Click += new System.EventHandler(this.virtualRs232ToolStripMenuItem_Click);
-            // 
+            //
+            // vncServerToolStripMenuItem
+            //
+            this.vncServerToolStripMenuItem.CheckOnClick = true;
+            this.vncServerToolStripMenuItem.Name = "vncServerToolStripMenuItem";
+            this.vncServerToolStripMenuItem.Size = new System.Drawing.Size(340, 34);
+            this.vncServerToolStripMenuItem.Text = "VNC Server";
+            this.vncServerToolStripMenuItem.ToolTipText = "Serve the screen over VNC (RFB) on a TCP socket so a standard VNC client can view and control the emulation";
+            this.vncServerToolStripMenuItem.Click += new System.EventHandler(this.vncServerToolStripMenuItem_Click);
+            //
             // displayToolStripMenuItem
             // 
             this.displayToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
@@ -1208,6 +1219,7 @@
         private System.Windows.Forms.ToolStripMenuItem execMachinecodeProgramToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem romsToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem virtualRs232ToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem vncServerToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem integerScalingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem smoothingToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem toggleGraphicsModeToolStripMenuItem;

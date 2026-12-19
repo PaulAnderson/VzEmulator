@@ -159,6 +159,31 @@ namespace VzEmulator
             set { Load(); lock (settingsLock) { values["Rs232TcpHost"] = value ?? "localhost"; } Save(); }
         }
 
+        //Whether the VNC server is armed. Mirrors the Emulation menu checkbox, so a
+        //server that was on when the app closed comes back on at the next start.
+        public static bool VncEnabled
+        {
+            get { return GetBool("VncEnabled", false); }
+            set { Load(); lock (settingsLock) { values["VncEnabled"] = value ? "true" : "false"; } Save(); }
+        }
+
+        //The TCP port the VNC server listens on. 5901 by default - one above the
+        //RFB convention of 5900, which system VNC services often occupy. The
+        //--vnc-port CLI default is 5900.
+        public static int VncPort
+        {
+            get { return GetInt("VncPort", 5901); }
+            set { Load(); lock (settingsLock) { values["VncPort"] = value.ToString(); } Save(); }
+        }
+
+        //The address the VNC server binds to. 127.0.0.1 by default, so only the
+        //local machine can connect; widen it deliberately to let other machines in.
+        public static string VncBind
+        {
+            get { return GetString("VncBind", "127.0.0.1"); }
+            set { Load(); lock (settingsLock) { values["VncBind"] = value ?? "127.0.0.1"; } Save(); }
+        }
+
         //Whether the memory window's byte view shows decoded 16-bit words and an ASCII
         //column instead of hex bytes and raw glyphs. Off by default, so the view opens
         //the way it has always looked.

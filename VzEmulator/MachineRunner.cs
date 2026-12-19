@@ -251,6 +251,31 @@ namespace VzEmulator
         }
         public void Run(ushort address, bool setBasicPointer = false)
         {
+            SetRunRegisters(address, setBasicPointer);
+            if (_machine.Cpu.State != CpuState.Running)
+                _machine.StartCpuTask();
+
+            _machine.SetCyclesCallback(() =>
+            {
+                _machine.Pause();
+
+                //Get image
+                LatestImage = graphicsPainter.GetImage();
+            }, 3540000);
+        }
+
+        //The headless VNC session's start-up path: same register setup as Run,
+        //but without the pause callback, which exists so the GUI can snapshot
+        //the screen after a second and would leave the VNC viewer frozen.
+        internal void RunAndKeepRunning(ushort address)
+        {
+            SetRunRegisters(address, false);
+            if (_machine.Cpu.State != CpuState.Running)
+                _machine.StartCpuTask();
+        }
+
+        private void SetRunRegisters(ushort address, bool setBasicPointer)
+        {
             if (setBasicPointer)
             {
                 _machine.Cpu.Memory[VzConstants.StartBasicProgramPtr] = (byte)((address & 0xFF00) >> 8);
@@ -283,16 +308,6 @@ namespace VzEmulator
 
             }
             //_machine.Call(0x1D37); //todo stop on return, change to run program call
-            if (_machine.Cpu.State != CpuState.Running)
-                _machine.StartCpuTask();
-
-            _machine.SetCyclesCallback(() =>
-            {
-                _machine.Pause();
-
-                //Get image
-                LatestImage = graphicsPainter.GetImage();
-            }, 3540000);
         }
         public void run1s()
         {

@@ -27,6 +27,11 @@ namespace VzEmulator.Peripherals
 
         private Queue<KeyState> KeyQueue = new Queue<KeyState>();
 
+        //Guards the queue: the CPU thread peeks, ages and dequeues from
+        //HandleMemoryRead while the UI, paste and VNC threads enqueue. Locks are
+        //held only for queue bookkeeping - the CPU never waits on anything else.
+        private readonly object _queueLock = new object();
+
         public class KeyState {
             public int? Key;
             public Keys? KeyCode = Keys.None;
@@ -94,6 +99,16 @@ namespace VzEmulator.Peripherals
         }
 
         public byte? HandleMemoryRead(ushort address)
+        {
+            //The queue may be enqueued on by the UI or VNC threads; only the
+            //bookkeeping is protected, the scan itself is pure.
+            lock (_queueLock)
+            {
+                return HandleMemoryReadLocked(address);
+            }
+        }
+
+        private byte? HandleMemoryReadLocked(ushort address)
         {
             //Get value from queue if in queue mode
             var keyState = CurrentKeyState;
@@ -352,9 +367,8 @@ namespace VzEmulator.Peripherals
         {
             if (UseKeyQueue)
             {
-                keyState.CycleTimeStamp = currentClockCycles;
                 if (keyState.IsKeyPressed && IsKeyValueVZKey(keyState))
-                    KeyQueue.Enqueue(keyState);
+                    EnqueueKeyState(keyState);
             }
             else
             {
@@ -363,65 +377,61 @@ namespace VzEmulator.Peripherals
             
         }
 
+        //Enqueue without the IsKeyValueVZKey gate. The VNC keysym mapper sends
+        //intentional idle-gap states - KeyState(null, Keys.None) entries that
+        //clear the ROM's shift flag after a shifted symbol - which SetKeyState's
+        //gate would filter out. Thread-safe: the CPU thread and any UI or VNC
+        //thread may call it.
+        internal void EnqueueKeyState(KeyState keyState)
+        {
+            lock (_queueLock)
+            {
+                keyState.CycleTimeStamp = currentClockCycles;
+                KeyQueue?.Enqueue(keyState);
+            }
+        }
+
         //Used to queue up pasted text, a text file etc
         internal void QueueKeys(string keysToQueue)
+        {
+            lock (_queueLock)
+            {
+                QueueKeysLocked(keysToQueue);
+            }
+        }
+
+        private void QueueKeysLocked(string keysToQueue)
         {
             //Clear current queue
             KeyQueue?.Clear();
 
             KeyState previousKey = new KeyState(0, 0);
-            KeysConverter kc = new KeysConverter();
-            //iterate over each char in keysToQueue, adding each one to KeyQueue after converting it with kc
+            //iterate over each char in keysToQueue, adding each one to KeyQueue
             for (var i = 0; i < keysToQueue.Length; i++)
             {
                 char c = keysToQueue[i];
+                //The same char table the VNC keysym mapper uses, so typing and
+                //pasting produce identical queue entries.
+                char keyChar = c;
+                var keyCode = Keys.None;
                 var pauseAfterKey = false;
-                var keyCode = new Keys(); //todo apply shift, etc
-                if (c == '@') { keyCode |= Keys.Shift; c = '0'; pauseAfterKey = true; }
-                if (c == '!') { keyCode |= Keys.Shift; c = '1'; pauseAfterKey = true; }
-                if (c == '"') { keyCode = Keys.Shift;  c = '2'; pauseAfterKey = true; }
-                if (c == '#') { keyCode |= Keys.Shift; c = '3'; pauseAfterKey = true; }
-                if (c == '$') { keyCode = Keys.Shift; c = '4'; pauseAfterKey = true; }
-                if (c == '%') { keyCode |= Keys.Shift; c = '5'; pauseAfterKey = true; }
-                if (c == '&') { keyCode |= Keys.Shift; c = '6'; pauseAfterKey = true; }
-                if (c == '\'') { keyCode |= Keys.Shift; c = '7'; pauseAfterKey = true; }
-                if (c == '(') { keyCode |= Keys.Shift; c = '8'; pauseAfterKey = true; }
-                if (c == ')') { keyCode |= Keys.Shift; c = '9'; pauseAfterKey = true; }
-                if (c == '^') { keyCode |= Keys.Shift; c = 'n'; pauseAfterKey = true; } //Up arrow symbol
-                if (c == '|') { keyCode |= Keys.Shift; c = 'n'; pauseAfterKey = true; } //Up arrow symbol
-                if (c == '[') { keyCode |= Keys.Shift; c = 'o'; pauseAfterKey = true; } 
-                if (c == ']') { keyCode |= Keys.Shift; c = 'p'; pauseAfterKey = true; }
-                if (c == '/') { keyCode |= Keys.Shift; c = 'k'; pauseAfterKey = true; }
-                if (c == '?') { keyCode |= Keys.Shift; c = 'l'; pauseAfterKey = true; }
-                if (c == '\\') { keyCode |= Keys.Shift; c = 'm'; pauseAfterKey = true; }
-                if (c == '<') { keyCode |= Keys.Shift | Keys.Oemcomma; pauseAfterKey = true; }
-                if (c == '>') { keyCode |= Keys.Shift | Keys.OemPeriod;  pauseAfterKey = true; }
-
-                if (c == '+') { keyCode |= Keys.Shift | Keys.Oemplus; pauseAfterKey = true; }
-                if (c == ',') { keyCode = Keys.Oemcomma; pauseAfterKey = true; }
-                if (c == '=') { keyCode = Keys.Oemplus; pauseAfterKey = true; }
-
-                if (c == '*')
-                {
-                    keyCode = Keys.Shift | Keys.Oem7;//todo encode c and keycode
-                    c = ':';
-                }
+                VzKeyTable.TryGet(c, out keyChar, out keyCode, out pauseAfterKey);
 
                 //Queue the key. The first key press is at the current cpu cycle, the rest are at -1 so that they are re-timed after each key is pressed
                     var cycleTimeStamp = -1;
                 if (i == 0)
                     cycleTimeStamp = currentClockCycles;
-                var keyState = new KeyState(c, keyCode) { CycleTimeStamp = cycleTimeStamp };
-                
+                var keyState = new KeyState(keyChar, keyCode) { CycleTimeStamp = cycleTimeStamp };
+
                 //Handle double letters
-                if (previousKey.Key.HasValue && previousKey.Key.Value == keyState.Key.Value) 
-                { 
-                    KeyQueue.Enqueue(new KeyState(null, Keys.None) { CycleTimeStamp = cycleTimeStamp});
+                if (previousKey.Key.HasValue && previousKey.Key.Value == keyState.Key.Value)
+                {
+                    KeyQueue.Enqueue(new KeyState(null, Keys.None) { CycleTimeStamp = cycleTimeStamp });
                 }
                 previousKey = keyState;
 
                 //queue the key
-                KeyQueue.Enqueue(keyState) ;
+                KeyQueue.Enqueue(keyState);
 
                 //Pause after every symbol character, not just the bare-Shift ones. A
                 //shift-type character makes the ROM set a flag bit in its keyboard state
@@ -439,7 +449,10 @@ namespace VzEmulator.Peripherals
         }
         public void Reset()
         {
-            KeyQueue?.Clear();
+            lock (_queueLock)
+            {
+                KeyQueue?.Clear();
+            }
         }
 
         //IClockSync. Used to age key press events

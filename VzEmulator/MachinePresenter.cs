@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Text;
 using System.Windows.Forms;
 using VzEmulator.Assembler;
 using VzEmulator.Debug;
 using VzEmulator.Peripherals;
 using VzEmulator.Screen;
+using VzEmulator.Vnc;
 
 namespace VzEmulator
 {
@@ -369,6 +371,68 @@ namespace VzEmulator
         {
             var handler = Rs232PeerStatus;
             if (handler != null) handler(message);
+        }
+
+        //The VNC server currently running, if any. Owned here, not by the form: the
+        //presenter starts and stops it from menu handlers and form close alike, and
+        //re-raises its client events for the UI to marshal.
+        private VncController vnc;
+
+        //VNC client connect/disconnect notices, raised on the server's network
+        //threads - the caller must marshal to its own thread before showing them.
+        public event Action<string> VncClientConnected;
+        public event Action VncClientDisconnected;
+
+        //Start or stop the VNC server. Returns false when the port could not be
+        //bound (the menu checkbox should then be put back); a failure never throws.
+        public bool SetVncEnabled(bool enabled)
+        {
+            if (!enabled)
+            {
+                ShutdownVnc();
+                return true;
+            }
+            if (vnc != null && vnc.IsRunning)
+                return true;
+
+            try
+            {
+                vnc = new VncController(_machine);
+                vnc.ClientConnected += description =>
+                {
+                    var handler = VncClientConnected;
+                    if (handler != null) handler(description);
+                };
+                vnc.ClientDisconnected += () =>
+                {
+                    var handler = VncClientDisconnected;
+                    if (handler != null) handler();
+                };
+                vnc.Start(EmulatorSettings.VncBind, EmulatorSettings.VncPort);
+                return true;
+            }
+            catch (SocketException)
+            {
+                vnc = null; //start failed; nothing to shut down
+                return false;
+            }
+        }
+
+        //Stop the server and join its threads. Idempotent, and safe to call from a
+        //form close: the listener closes first, so client threads unblock quickly.
+        public void ShutdownVnc()
+        {
+            var controller = vnc;
+            vnc = null;
+            if (controller != null)
+                controller.Stop();
+        }
+
+        //Whether the server is currently running. The menu checkbox mirrors this, so
+        //a bind that could not be taken can put the checkbox back where it belongs.
+        public bool VncRunning
+        {
+            get { return vnc != null && vnc.IsRunning; }
         }
 
         //Whether a drive's medium differs from the file it was mounted from, and the name
