@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -119,7 +120,7 @@ namespace VzEmulator.Vnc
                 using (var g = Graphics.FromImage(canvas))
                 {
                     g.FillRectangle(Brushes.Black, 0, 0, canvas.Width, canvas.Height);
-                    g.DrawImage(bitmap, 0, 0);
+                    DrawScreen(g, bitmap, painter.CurrentPixelAspectRatio);
                 }
                 var data = canvas.LockBits(new Rectangle(0, 0, canvas.Width, canvas.Height),
                     ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -134,6 +135,38 @@ namespace VzEmulator.Vnc
                     canvas.UnlockBits(data);
                 }
             }
+        }
+
+        //Places the mode bitmap onto the fixed 256x192 canvas the way the window
+        //presents it. GraphicsModeRenderer.Render(null, ...) returns the raw mode
+        //bitmap - the aspect-correcting stretch the window applies lives in
+        //Renderer.CopyGraphicsBitmap, so without this a graphics mode would be
+        //pasted 1:1 into the top-left corner. Text mode is natively 256x192, so
+        //the same arithmetic reduces to a straight copy.
+        private static void DrawScreen(Graphics g, Bitmap bitmap, float pixelAspectRatio)
+        {
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+
+            //ScaleToFill without the window's border: fill the canvas, honouring
+            //the mode's pixel aspect, and never overshooting it in either direction.
+            var scaleX = (float)VncServer.Width / bitmap.Width;
+            var scaleY = scaleX * pixelAspectRatio;
+            if (bitmap.Height * scaleY > VncServer.Height)
+            {
+                scaleY = (float)VncServer.Height / bitmap.Height;
+                scaleX = scaleY / pixelAspectRatio;
+            }
+            if (scaleX < 1 || scaleY < 1)
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear; //force smoothing if scaled down, as the window does
+
+            var destWidth = bitmap.Width * scaleX;
+            var destHeight = bitmap.Height * scaleY;
+            g.DrawImage(bitmap, new RectangleF(
+                (VncServer.Width - destWidth) / 2f,
+                (VncServer.Height - destHeight) / 2f,
+                destWidth, destHeight));
         }
 
         private void OnServerKeyDown(uint keysym, bool pressed)
