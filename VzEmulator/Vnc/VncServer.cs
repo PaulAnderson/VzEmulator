@@ -156,35 +156,46 @@ namespace VzEmulator.Vnc
 
         private void Handshake(NetworkStream stream)
         {
+            //RFB handshaking begins with the SERVER: it sends the highest
+            //protocol version it supports, and the client replies with the
+            //version it wants to use. Real clients (TightVNC, RealVNC) wait
+            //for our version before sending theirs, so reading first would
+            //deadlock; sending first also stays compatible with clients that
+            //speak first (their bytes simply queue in the socket).
+            WriteExact(stream, Encoding.ASCII.GetBytes(VersionString));
+
             var version = new byte[12];
             ReadExact(stream, version, 12);
-            //Accept RFB 3.7 and 3.8 clients; anything older is refused.
+            //Accept RFB 3.3, 3.7 and 3.8 clients; anything else is refused.
             var text = Encoding.ASCII.GetString(version, 0, 12).Trim();
             int minor;
             if (!text.StartsWith("RFB 003.") || !int.TryParse(text.Substring(8), out minor)
-                || minor < 7 || minor > 8)
+                || minor < 3 || minor > 8)
                 throw new IOException("Unsupported RFB version: " + text);
 
-            WriteExact(stream, Encoding.ASCII.GetBytes(VersionString));
-
-            //Security types: one entry, None. The value for None is 1 - 0 is
-            //"authentication failure" and 2 is VNC Authentication.
-            stream.WriteByte(1);
-            stream.WriteByte(1);
-            var selection = new byte[1];
-            ReadExact(stream, selection, 1);
-            if (selection[0] != 1)
-                throw new IOException("Client chose security type " + selection[0]);
-
-            if (minor >= 8)
+            if (minor >= 7)
             {
-                //RFB 3.8 confirms the security handshake with a SecurityResult,
-                //then takes the client's ClientInit. We are single-user, so the
-                //shared-desktop flag it carries is ignored.
-                WriteBe32(stream, 0);
-                var clientInit = new byte[1];
-                ReadExact(stream, clientInit, 1);
+                //Security types: one entry, None. The value for None is 1 - 0
+                //is "authentication failure" and 2 is VNC Authentication.
+                stream.WriteByte(1);
+                stream.WriteByte(1);
+                var selection = new byte[1];
+                ReadExact(stream, selection, 1);
+                if (selection[0] != 1)
+                    throw new IOException("Client chose security type " + selection[0]);
+
+                if (minor >= 8)
+                {
+                    //RFB 3.8 confirms the security handshake with a
+                    //SecurityResult, then takes the client's ClientInit. We
+                    //are single-user, so the shared-desktop flag is ignored.
+                    WriteBe32(stream, 0);
+                    var clientInit = new byte[1];
+                    ReadExact(stream, clientInit, 1);
+                }
             }
+            //RFB 3.3 (and the misreported 3.5) has no security negotiation -
+            //the server goes straight to ServerInit after the version exchange.
 
             var init = new MemoryStream();
             WriteBe16(init, Width);
