@@ -151,6 +151,9 @@
     <Compile Include="IMachineView.cs" />
     <Compile Include="IMemoryAccessor.cs" />
     <Compile Include="FileHandler.cs" />
+    <Compile Include="HeadlessOptions.cs" />
+    <Compile Include="HeadlessRunner.cs" />
+    <Compile Include="ScreenOutputCapturer.cs" />
     <Compile Include="Machine.cs" />
     <Compile Include="MachineRunner.cs" />
     <Compile Include="MachinePresenter.cs" />

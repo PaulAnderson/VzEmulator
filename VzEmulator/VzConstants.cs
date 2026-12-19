@@ -15,6 +15,10 @@ namespace VzEmulator
         internal const ushort StartOfInputBufferPtr = 0x79E8;
         internal const ushort CopyOfOutputLatchPtr = 0x783B;
         internal const ushort CursorPositionPtr = 0x78A6;
+        //The BASIC line number word the ROM writes at line start (0x1D3C-0x1D41).
+        //0xFFFF at command level, so the headless runner polls it to see a program
+        //start and end. See Tech Info\BASIC Variables and Line Tracking.md.
+        internal const ushort CurrentBasicLinePtr = 0x78A2;
         internal const ushort OutputDevicePtr = 0x789C;
 
         internal const ushort OutputLatchAndKbStart = 0x6800;

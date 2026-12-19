@@ -396,14 +396,26 @@ namespace VzEmulator.Peripherals
         {
             lock (_queueLock)
             {
-                QueueKeysLocked(keysToQueue);
+                QueueKeysLocked(keysToQueue, clearQueue: true);
             }
         }
 
-        private void QueueKeysLocked(string keysToQueue)
+        //Like QueueKeys but leaves keys the CPU has not consumed yet in place -
+        //for streaming input (a console stdin pump), where successive chunks must
+        //queue behind earlier ones rather than replace them.
+        internal void QueueKeysAppend(string keysToQueue)
+        {
+            lock (_queueLock)
+            {
+                QueueKeysLocked(keysToQueue, clearQueue: false);
+            }
+        }
+
+        private void QueueKeysLocked(string keysToQueue, bool clearQueue)
         {
             //Clear current queue
-            KeyQueue?.Clear();
+            if (clearQueue)
+                KeyQueue?.Clear();
 
             KeyState previousKey = new KeyState(0, 0);
             //iterate over each char in keysToQueue, adding each one to KeyQueue
