@@ -192,7 +192,7 @@ namespace VzEmulator
                 StartAddress = entry.StartAddr,
                 EndAddress = entry.EndAddr,
                 SectorCount = positions.Count,
-                ParentDirectory = DirectoryPathOf(targetDirectory),
+                ParentDirectory = targetDirectory == null ? "" : OwnPathOf(targetDirectory),
             };
         }
 
@@ -226,7 +226,7 @@ namespace VzEmulator
                 StartTrack = position.Track,
                 StartSector = position.Sector,
                 SectorCount = 1,
-                ParentDirectory = DirectoryPathOf(parent),
+                ParentDirectory = parent == null ? "" : OwnPathOf(parent),
             };
         }
 
@@ -248,8 +248,8 @@ namespace VzEmulator
 
             if (file.FileType == TypeSubdir)
             {
-                string path = DirectoryPathOf(file);
-                var children = Files.Where(f => f.FileType != TypeSubdir && DirectoryPathOf(f) == path).ToList();
+                string path = OwnPathOf(file);
+                var children = Files.Where(f => f.FileType != TypeSubdir && f.ParentDirectory == path).ToList();
                 if (children.Count > 0)
                     throw new IOException(string.Format(
                         "Subdirectory '{0}' still holds {1} file(s) - remove them first.", file.Name, children.Count));
@@ -692,7 +692,7 @@ namespace VzEmulator
                 return null;
             scanner.EnsureScanned();
             foreach (var candidate in Files)
-                if (candidate.FileType == TypeSubdir && DirectoryPathOf(candidate) == parentPath)
+                if (candidate.FileType == TypeSubdir && OwnPathOf(candidate) == parentPath)
                     return candidate;
             throw new IOException(string.Format("'{0}': its parent directory is no longer on the disk.", file.Name));
         }
@@ -700,6 +700,17 @@ namespace VzEmulator
         private static string DirectoryPathOf(DiskFile file)
         {
             return file == null || file.ParentDirectory == null ? "" : file.ParentDirectory;
+        }
+
+        //The directory's own path, the way the scanner records it: the name itself when
+        //it hangs off the root, or the parent's path plus its name. A file's ParentDirectory
+        //holds the path of the directory it sits in, so this is what child counts, parent
+        //lookups and the paths the editor returns have to be compared against.
+        private static string OwnPathOf(DiskFile directory)
+        {
+            return string.IsNullOrEmpty(directory.ParentDirectory)
+                ? directory.Name
+                : directory.ParentDirectory + "\\" + directory.Name;
         }
 
         //A logical sector position, and the result of walking a chain: where it went and

@@ -1,0 +1,234 @@
+using System;
+using System.IO;
+using System.Linq;
+using Xunit;
+using VzEmulator;
+using VzEmulator.Tests.Support;
+
+namespace VzEmulator.Tests.Unit.Disk
+{
+    //The namespace's own name hides the Peripherals.Disk type from simple-name
+    //lookup inside this folder, so the alias puts the type back under that name.
+    using Disk = VzEmulator.Peripherals.Disk;
+
+    //The disk is the emulator's model of a whole floppy: its geometry, the
+    //sector table a formatted disk carries, and the image bytes everything
+    //else reads and writes through.
+    public class DiskTests
+    {
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void ANewDisk_HasTheStockGeometry_AndComesFormattedButEmpty()
+        {
+            var disk = new Disk();
+
+            Assert.Equal(99200, disk.Size);
+            Assert.Equal(99200, disk.Length);
+            Assert.Equal(40, disk.Tracks);
+            Assert.Equal(2480, disk.TrackLength);
+            Assert.Equal(16, disk.SectorsPerTrack);
+            Assert.False(disk.HasChanges);
+            Assert.Null(disk.ImageFileName);
+
+            //A fresh disk is formatted rather than zeroed: every one of the
+            //sixteen slots on all forty tracks carries a valid header over zero
+            //data, so a scan finds all 640 of them and none holds anything.
+            Assert.Equal((byte)0x80, disk[0]);
+            Assert.Equal((byte)0, disk[99199]);   //the formatter's trailing gap stays zero
+            var found = disk.FindSoftSectors(quiet: true).ToList();
+            Assert.Equal(640, found.Count);
+            Assert.All(found, s => Assert.All(s.data, b => Assert.Equal((byte)0, b)));
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void KnownSectorOrder_HandsBackTheTablesTheFormatUses()
+        {
+            var standard = Disk.KnownSectorOrder(16);
+            Assert.Equal(new byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 }, standard);
+
+            //Anything else is consecutive - the order the disk was formatted in.
+            Assert.Equal(new byte[] { 0, 1, 2, 3, 4 }, Disk.KnownSectorOrder(5));
+
+            var eighteen = Disk.KnownSectorOrder(18);
+            Assert.Equal(new byte[] { 0x00, 0x0B, 0x04, 0x0F, 0x08, 0x01, 0x0C, 0x05, 0x10, 0x09,
+                                      0x02, 0x0D, 0x06, 0x11, 0x0A, 0x03, 0x0E, 0x07 }, eighteen);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SlotAndSectorConversions_RoundTrip()
+        {
+            var disk = new Disk();
+
+            for (var sector = 0; sector < 16; sector++)
+                Assert.Equal(sector, disk.SectorOfSlot(disk.SlotOfSector(sector)));
+
+            //Sector 5 sits in the last slot of the standard interleave...
+            Assert.Equal(15, disk.SlotOfSector(5));
+            Assert.Equal(5, disk.SectorOfSlot(15));
+
+            //...and a negative slot wraps to the end of the track.
+            Assert.Equal(5, disk.SectorOfSlot(-1));
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorsGivenAtConstruction_AreWrittenBackIntoTheImage()
+        {
+            var sectors = new System.Collections.Generic.List<Disk.Sector>();
+            for (var track = 0; track < 3; track++)
+                for (var sector = 0; sector < 16; sector++)
+                    sectors.Add(new Disk.Sector
+                    {
+                        trackNo = track,
+                        sectorNo = sector,
+                        startIndex = track * DiskImageFactory.TrackLength
+                                       + DiskImageFactory.SlotOfSector(sector) * DiskImageFactory.RecordSize,
+                        dataLength = 128,
+                        data = DiskImageFactory.Pattern(track * 16 + sector)
+                    });
+
+            var disk = new Disk(sectors);
+
+            Assert.Equal(99200, disk.Length);
+            var found = disk.FindSoftSectors(quiet: true).ToList();
+            //The constructor formats the whole geometry and writes the given
+            //sectors into it, so every slot comes back with a valid header:
+            //the 48 given hold their patterns, the other 592 zero data.
+            Assert.Equal(640, found.Count);
+            var written = found.Where(record => record.data.Any(byteValue => byteValue != 0)).ToList();
+            Assert.Equal(48, written.Count);
+            foreach (var record in written)
+                Assert.Equal(DiskImageFactory.Pattern(record.trackNo * 16 + record.sectorNo), record.data);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SaveThenLoad_RestoresTheImageByteForByte()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            try
+            {
+                var disk = new Disk();
+                disk[1234] = 0x5A;   //a blank disk has no sectors, so no checksum is recalculated
+                disk.SaveDiskImage(path);
+
+                Assert.True(File.Exists(path));
+                Assert.Equal(99200, new FileInfo(path).Length);
+
+                var reloaded = new Disk();
+                reloaded.LoadDiskImage(path);
+                Assert.Equal((byte)0x5A, reloaded[1234]);
+                Assert.Equal(path, reloaded.ImageFileName);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void LoadDiskImage_DerivesGeometryFromWhatIsActuallyThere()
+        {
+            var disk = new Disk();
+            disk.LoadDiskImage(DiskImageFactory.BuildSlotImage(40));
+
+            Assert.Equal(99200, disk.Size);
+            Assert.Equal(40, disk.Tracks);
+            Assert.Equal(2480, disk.TrackLength);
+            Assert.Equal(16, disk.SectorsPerTrack);
+            Assert.Equal(640, disk.FindSoftSectors(quiet: true).Count());
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void LoadDiskImageOfAShorterImage_PadsItToTheStockSize()
+        {
+            var disk = new Disk();
+            disk.LoadDiskImage(DiskImageFactory.BuildSlotImage(3));   //7440 bytes of real data
+
+            //The image is zero-filled up to the stock size; tracks 3..39 simply have no records.
+            Assert.Equal(99200, disk.Size);
+            Assert.Equal(40, disk.Tracks);
+            Assert.Equal(48, disk.FindSoftSectors(quiet: true).Count());
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void GetContents_ZeroFillsPastTheEnd_AndNegativeStartsReadFromZero()
+        {
+            var disk = new Disk();
+            disk.SetContents(99190, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+
+            //Ten real bytes, then the ten zeros that follow them in the image.
+            var tail = disk.GetContents(99190, 20);
+            Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+                                      0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, tail);
+
+            //A read that starts inside the image and runs past its end keeps
+            //the real bytes and zero-fills the rest.
+            Assert.Equal(new byte[] { 7, 8, 9, 10, 0, 0, 0, 0, 0, 0 }, disk.GetContents(99196, 10));
+
+            //A negative start reads from the beginning of the image. A fresh
+            //disk is formatted, so what follows byte 0 is the next record's
+            //gap rather than zeros.
+            disk[0] = 0x77;
+            Assert.Equal(new byte[] { 0x77, 0x80, 0x80, 0x80 }, disk.GetContents(-5, 4));
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SetContents_WritesTheRequestedWindow_AndMarksTheDiskDirty()
+        {
+            var disk = new Disk();
+            disk.SetContents(100, new byte[] { 0xDE, 0xAD, 0xBE, 0xEF }, 1, 2);
+
+            //The window is contents[1..2]: AD BE at 100 and 101.
+            Assert.Equal((byte)0xAD, disk[100]);
+            Assert.Equal((byte)0xBE, disk[101]);
+            Assert.Equal((byte)0, disk[102]);
+            Assert.True(disk.HasChanges);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void Reshape_SetsTheGeometry_AndDropsTheContents()
+        {
+            var disk = new Disk();
+            disk[500] = 0x11;
+
+            disk.Reshape(20, 1000, 10);
+
+            Assert.Equal(20, disk.Tracks);
+            Assert.Equal(1000, disk.TrackLength);
+            Assert.Equal(10, disk.SectorsPerTrack);
+            Assert.Equal(20000, disk.Size);
+            Assert.Equal(20000, disk.Length);
+            Assert.Equal((byte)0, disk[500]);
+            Assert.Equal((byte)0, disk[19999]);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void EnableAutosave_And_DisableAutosave_ToggleAutosaveEnabled()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            var disk = new Disk();
+            try
+            {
+                disk.EnableAutosave(path);
+                Assert.True(disk.AutosaveEnabled);
+                Assert.True(File.Exists(path));   //OpenForWrite creates the file right away
+
+                disk.DisableAutosave();
+                Assert.False(disk.AutosaveEnabled);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+    }
+}
