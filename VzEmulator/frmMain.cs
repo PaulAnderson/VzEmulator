@@ -188,6 +188,7 @@ namespace VzEmulator
             ApplyRs232Toggle();
         }
 
+        private void ApplyVncToggle()
         {
             var enabled = vncServerToolStripMenuItem.Checked;
             EmulatorSettings.VncEnabled = enabled;
