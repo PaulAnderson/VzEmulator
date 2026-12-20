@@ -26,6 +26,10 @@ using System.Runtime.InteropServices;
 // does; it needs the internal MachineRunner entry points but the assembly is unsigned.
 [assembly: InternalsVisibleTo("VzDisasm")]
 
+// The unit/integration test suite exercises internals (VideoMemory, tokenizers,
+// MachineRunner, ...); the test assembly is unsigned too.
+[assembly: InternalsVisibleTo("VzEmulator.Tests")]
+
 // Version information for an assembly consists of the following four values:
 //
 //      Major Version
