@@ -2,8 +2,9 @@
 
 Sources: `Peripherals\Drive.cs`, `Peripherals\Disk.cs`, `Peripherals\DriveStatusChange.cs`,
 `IDriveWatcher.cs`, `Debugger\frmDriveWatcher.cs`, `StatusUpdater.cs`, `MachinePresenter.cs`
-(`EditDisk`, `LoadDiskImage`, `SaveDiskImage`), `Machine.cs` (`AttachDriveWatcher`), and the
-author's notes in `Tech Info\Disk Drive.txt`.
+(`EditDisk`, `LoadDiskImage`, `SaveDiskImage`), `Machine.cs` (`AttachDriveWatcher`), the author's
+notes in `Tech Info\Disk Drive.txt`, and — for what the watcher paints — `Debugger\TrackRingsView.cs`,
+`Debugger\DiskSectorScanner.cs` and `Debugger\SectorActivityTracker.cs`.
 
 This document describes **what the code does**, then what that implies about the real drive and
 the person operating it. The two are kept apart deliberately: the first half is a specification of
@@ -196,11 +197,16 @@ Writing is where the physical medium does the most work, and the code shows it:
 ## 6. The medium itself (`Disk`)
 
 The `.dsk` file is not a list of sectors — it is the **raw encoded track data**, exactly as it
-would be laid down on a physical disk. Geometry, quoted from the VZ-300 technical manual:
+would be laid down on a physical disk. The stock geometry, quoted from the VZ-300 technical manual:
 
 ```
 40 tracks × 16 sectors; 155 bytes per sector → 2480 bytes per track → 99 200 bytes per disk
 ```
+
+That is the default, not a limit: `Disk` carries the shape as fields (`Tracks`,
+`SectorsPerTrack`, `TrackLength`), and a loaded image fills them from itself — wide disks up to
+18 sectors a track and 43 tracks are held and read in the same 154-byte-slot shape, just wider
+(`Disk Image Formats.md` §2).
 
 A sector on the track:
 
@@ -218,15 +224,16 @@ Two operations matter:
   bytes, verifies the ID checksum (`track + sector`) and the 16-bit data checksum, and returns the
   sectors it finds — with their byte offsets. Sectors are therefore **found by content, not by
   position**.
-- **`WriteSectors()`** re-lays sectors into a fresh array using the hardware's interleaving table
-  `{0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5}` — the physical order in which the ROM
-  numbered sectors around the track, deliberately not sequential.
+- **`WriteSectors()`** re-lays sectors into a fresh array using the disk's interleaving table —
+  the hardware's `{0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5}` for a stock disk, the
+  18-sector table for a wide one, or one learned from the image — the physical order in which the
+  sectors sit around the track, deliberately not sequential.
 
 `ReformatAndSaveDiskImage()` is `WriteSectors(FindSoftSectors())` followed by a save: it rebuilds
-the track layout from whatever sectors can be recovered. `LoadDiskImage()` reads a file, pads or
-truncates to 99 200 bytes, and then **re-derives `TrackLength` from the disk itself** —
-`TrackLength = firstSector.startIndex` for track 1. The geometry is learned from the medium, not
-assumed.
+the track layout from whatever sectors can be recovered. `LoadDiskImage()` takes the file as it
+lies and then **re-derives the geometry from the disk itself** — sector count from the fullest
+track, track length from `firstSector.startIndex` for track 1. The geometry is learned from the
+medium, not assumed.
 
 Editing a disk goes through the indexer: `MachinePresenter.EditDisk(driveNo)` opens
 `frmMemoryView` over `Drive.Disk0`/`Disk1`, and writing a byte through `Disk`'s indexer
@@ -247,9 +254,12 @@ Drive.DriveStatusChangeEvent(DriveStatusChange)
         "Disk Write: Drive n Track t, Sector s, N bytes written. You must save disk image to persist changes"
 ```
 
-Wired by `Machine.AttachDriveWatcher` / `MachinePresenter.AttachDriveWatcher`. The `DriveStatusChange`
-payload (`Peripherals\DriveStatusChange.cs`) declares `DataRead` and `WriteProtectRead` change types
-that nothing currently raises.
+Wired by `Machine.AttachDriveWatcher` / `MachinePresenter.AttachDriveWatcher`. `DataRead` is
+raised by both drives as a read crosses each sector slot (`NotifySectorRead`, one event per slot
+passed, carrying the track, the logical sector and the slot's data location); the watcher feeds
+reads and writes into `SectorActivityTracker` for its activity-glow and heat-map colour modes, and
+`DiskSectorScanner` reads the medium into the sector map, file legend and hover cards.
+`WriteProtectRead` is the one change type still declared but never raised.
 
 Disk state is **not** part of the machine snapshot: snapshots capture registers and memory, and the
 `StatusUpdater` text is the program's way of saying that disk edits live in the `.dsk` file only
@@ -266,7 +276,7 @@ flips.
 - The flip threshold is 35 T-states ≈ 9.9 µs at `ClockFrequencyMhz = 3.5469`, i.e. a nominal
   ~101 kbit/s.
 - The physical rotation in `Tech Info\Disk Drive.txt` is 85 rpm → ~706 ms per revolution, and
-  2480 bytes = 19 840 bits per track → ~28 kbit/s.
+  a stock track's 2480 bytes = 19 840 bits → ~28 kbit/s (a wider track band scales with it).
 
 So the emulator's bit clock is **not tied to the platter**. The code's comment says why:
 *"The emulated hardware simply toggles 0x12 between 0x80 and 0x00, ie every time the emulated
@@ -332,7 +342,7 @@ Listed as observations, in the order a reader would hit them:
   "one sector".
 - `SaveDiskImage(fileName, reFormat)` ignores its `reFormat` parameter — saving always reformats.
 - `Disk.hasChanges` is set on every write and never read.
-- `DataRead` and `WriteProtectRead` status changes are declared but never raised, so the drive
-  watcher shows track movement only, not reads.
+- `WriteProtectRead` status change is declared but never raised (`DataRead` is raised — once per
+  sector slot as a read crosses it — and feeds the watcher's activity glow and heat map, §7).
 - `Disk.IMemoryAccessor.GetContents/SetContents` throw `NotImplementedException`, so a disk cannot be
   bulk-copied through the accessor interface — only indexed.
