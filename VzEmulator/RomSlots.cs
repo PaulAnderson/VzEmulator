@@ -48,10 +48,15 @@ namespace VzEmulator
         //main ROM deliberately, with the overlap flagged.
         public static RomSlots CreateDefaults(Func<string, byte[]> readFile)
         {
+            //In portable mode these anchor to the exe folder; outside it they stay
+            //working-directory-relative, exactly as they have always been.
+            var main = AppPaths.Resolve(DefaultMainRomFilename);
+            var dos = AppPaths.Resolve(DefaultDosRomFilename);
+            var placeholder = AppPaths.Resolve(PlaceHolderRomFilename);
             var roms = new RomSlots(readFile);
-            roms.SetMain(System.IO.File.Exists(DefaultMainRomFilename) ? DefaultMainRomFilename : PlaceHolderRomFilename);
-            if (roms.MainLength <= 0x4000 && System.IO.File.Exists(DefaultDosRomFilename))
-                roms.SetDos(DefaultDosRomFilename);
+            roms.SetMain(System.IO.File.Exists(main) ? main : placeholder);
+            if (roms.MainLength <= 0x4000 && System.IO.File.Exists(dos))
+                roms.SetDos(dos);
             return roms;
         }
 
