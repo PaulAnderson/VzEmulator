@@ -85,6 +85,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="AddressRange.cs" />
+    <Compile Include="AppPaths.cs" />
     <Compile Include="DiskImageImport.cs" />
     <Compile Include="frmReinterleaveDiskImage.cs">
       <SubType>Form</SubType>

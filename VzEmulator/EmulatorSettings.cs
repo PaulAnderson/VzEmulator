@@ -17,10 +17,7 @@ namespace VzEmulator
 
         private static string SettingsPath
         {
-            get
-            {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VzEmulator", "settings.ini");
-            }
+            get { return AppPaths.SettingsPath; }
         }
 
         private static void Load()
