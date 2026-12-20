@@ -1,387 +1,49 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
-<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+<Project Sdk="Microsoft.NET.Sdk">
+
   <PropertyGroup>
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
-    <ProjectGuid>{BCD68F33-69EF-4B3F-9155-B20786F52614}</ProjectGuid>
     <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>VzEmulator</RootNamespace>
     <AssemblyName>VzEmulator</AssemblyName>
-    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
-    <FileAlignment>512</FileAlignment>
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <TargetFrameworkProfile />
-    <PublishUrl>publish\</PublishUrl>
-    <Install>true</Install>
-    <InstallFrom>Disk</InstallFrom>
-    <UpdateEnabled>false</UpdateEnabled>
-    <UpdateMode>Foreground</UpdateMode>
-    <UpdateInterval>7</UpdateInterval>
-    <UpdateIntervalUnits>Days</UpdateIntervalUnits>
-    <UpdatePeriodically>false</UpdatePeriodically>
-    <UpdateRequired>false</UpdateRequired>
-    <MapFileExtensions>true</MapFileExtensions>
-    <ApplicationRevision>0</ApplicationRevision>
-    <ApplicationVersion>1.0.0.%2a</ApplicationVersion>
-    <IsWebBootstrapper>false</IsWebBootstrapper>
-    <UseApplicationTrust>false</UseApplicationTrust>
-    <BootstrapperEnabled>true</BootstrapperEnabled>
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <DebugSymbols>true</DebugSymbols>
-    <DebugType>full</DebugType>
-    <Optimize>false</Optimize>
-    <OutputPath>bin\Debug\</OutputPath>
-    <DefineConstants>TRACE;DEBUG</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <DebugType>pdbonly</DebugType>
-    <Optimize>true</Optimize>
-    <OutputPath>bin\Release\</OutputPath>
-    <DefineConstants>TRACE;DEBUG;DEBUG_SOUND</DefineConstants>
-    <ErrorReport>prompt</ErrorReport>
-    <WarningLevel>4</WarningLevel>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-  <PropertyGroup>
-    <StartupObject />
-  </PropertyGroup>
-  <PropertyGroup>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- Properties\AssemblyInfo.cs is the checked-in source of truth for
+         title/version/InternalsVisibleTo; don't let the SDK generate a
+         competing set of attributes. -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <ApplicationIcon>UI Images\key2.ico</ApplicationIcon>
+    <!-- WFO1000 (new in the .NET 10 WinForms analyzers, error by default)
+         demands designer serialization configuration on every public
+         property of a Control; our custom controls are never used in the
+         designer, so the requirement doesn't apply.
+         CA1416: platform-compatibility noise for a windows-only app on
+         net10.0-windows; every call site is windows-only by definition. -->
+    <NoWarn>$(NoWarn);WFO1000;CA1416</NoWarn>
   </PropertyGroup>
+
+  <!-- Release keeps the legacy TRACE;DEBUG;DEBUG_SOUND combination. -->
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+    <DefineConstants>TRACE;DEBUG;DEBUG_SOUND</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
-    <Reference Include="CSCore, Version=1.2.1.2, Culture=neutral, PublicKeyToken=5a08f2b6f4415dea, processorArchitecture=MSIL">
-      <HintPath>..\packages\CSCore.1.2.1.2\lib\net35-client\CSCore.dll</HintPath>
-    </Reference>
-    <Reference Include="Microsoft.Win32.Registry, Version=4.1.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
-      <HintPath>..\packages\Microsoft.Win32.Registry.4.7.0\lib\net461\Microsoft.Win32.Registry.dll</HintPath>
-    </Reference>
-    <Reference Include="System" />
-    <Reference Include="System.Core" />
-    <Reference Include="System.Security.AccessControl, Version=4.1.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
-      <HintPath>..\packages\System.Security.AccessControl.4.7.0\lib\net461\System.Security.AccessControl.dll</HintPath>
-    </Reference>
-    <Reference Include="System.Security.Principal.Windows, Version=4.1.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a, processorArchitecture=MSIL">
-      <HintPath>..\packages\System.Security.Principal.Windows.4.7.0\lib\net461\System.Security.Principal.Windows.dll</HintPath>
-    </Reference>
-    <Reference Include="System.Xml.Linq" />
-    <Reference Include="System.Data.DataSetExtensions" />
-    <Reference Include="Microsoft.CSharp" />
-    <Reference Include="System.Data" />
-    <Reference Include="System.Deployment" />
-    <Reference Include="System.Drawing" />
-    <Reference Include="System.Net.Http" />
-    <Reference Include="System.Windows.Forms" />
-    <Reference Include="System.Xml" />
-    <Reference Include="Z80dotNet, Version=1.0.6.0, Culture=neutral, processorArchitecture=MSIL">
-      <HintPath>..\packages\Z80dotNet.1.0.6.0\lib\net40-Client\Z80dotNet.dll</HintPath>
+    <!-- Upgraded from 1.0.6.0 (net40-Client, NU1202 on net10). 1.1.0 ships
+         netstandard2.0. Fallback if it ever drifts: vendor
+         packages\Z80dotNet.1.0.6.0\lib\net40-Client\Z80dotNet.dll here. -->
+    <PackageReference Include="Z80dotNet" Version="1.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- CSCore 1.2.1.2 is the last release and only targets net35-client, so
+         it is vendored as a direct reference instead of a PackageReference. -->
+    <Reference Include="CSCore">
+      <HintPath>lib\CSCore.1.2.1.2\CSCore.dll</HintPath>
     </Reference>
   </ItemGroup>
+
   <ItemGroup>
-    <Compile Include="AddressRange.cs" />
-    <Compile Include="AppPaths.cs" />
-    <Compile Include="DiskImageImport.cs" />
-    <Compile Include="frmReinterleaveDiskImage.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="FolderDiskBuilder.cs" />
-    <Compile Include="VzBasicDetokenizer.cs" />
-    <Compile Include="VzBasicTokenizer.cs" />
-    <Compile Include="DiskDirectoryEditor.cs" />
-    <Compile Include="frmFlatDiskImport.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmDiskValidation.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmDiskValidation.Designer.cs">
-      <DependentUpon>frmDiskValidation.cs</DependentUpon>
-    </Compile>
-    <Compile Include="VzExtractor.cs" />
-    <Compile Include="Controls\OverlayPanel.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Controls\OverlayPanelBase.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmDiskBrowser.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmDriveWatcher.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmDriveWatcher.Designer.cs">
-      <DependentUpon>frmDriveWatcher.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmProgramView.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmProgramView.Designer.cs">
-      <DependentUpon>frmProgramView.cs</DependentUpon>
-    </Compile>
-    <Compile Include="frmFolderView.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmFolderView.Designer.cs">
-      <DependentUpon>frmFolderView.cs</DependentUpon>
-    </Compile>
-    <Compile Include="frmScreenLogView.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmScreenLogView.Designer.cs">
-      <DependentUpon>frmScreenLogView.cs</DependentUpon>
-    </Compile>
-    <Compile Include="frmPrinterView.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmPrinterView.Designer.cs">
-      <DependentUpon>frmPrinterView.cs</DependentUpon>
-    </Compile>
-    <Compile Include="IAudioStreamIn.cs" />
-    <Compile Include="IClockSynced.cs" />
-    <Compile Include="IDriveWatcher.cs" />
-    <Compile Include="Debugger\InstructionTracer.cs" />
-    <Compile Include="ICpu.cs" />
-    <Compile Include="IInterruptEnableFlag.cs" />
-    <Compile Include="IMachineView.cs" />
-    <Compile Include="IMemoryAccessor.cs" />
-    <Compile Include="FileHandler.cs" />
-    <Compile Include="HeadlessOptions.cs" />
-    <Compile Include="HeadlessRunner.cs" />
-    <Compile Include="ScreenOutputCapturer.cs" />
-    <Compile Include="Machine.cs" />
-    <Compile Include="MachineRunner.cs" />
-    <Compile Include="MachinePresenter.cs" />
-    <Compile Include="MachineStats.cs" />
-    <Compile Include="EmulatorSettings.cs" />
-    <Compile Include="frmRomSlots.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="RomSlots.cs" />
-    <Compile Include="Peripherals\AddressChangedEventArgs.cs" />
-    <Compile Include="Peripherals\AudioIn.cs" />
-    <Compile Include="Peripherals\DriveStatusChange.cs" />
-    <Compile Include="Peripherals\IAudioInput.cs" />
-    <Compile Include="Peripherals\IAudioOutput.cs" />
-    <Compile Include="Peripherals\ILatchValue.cs" />
-    <Compile Include="Peripherals\IMemoryMonitor.cs" />
-    <Compile Include="Peripherals\IPrinterOutput.cs" />
-    <Compile Include="Peripherals\Joystick.cs" />
-    <Compile Include="Peripherals\InputLatch.cs" />
-    <Compile Include="Peripherals\MemoryMonitor.cs" />
-    <Compile Include="Peripherals\PortLatch.cs" />
-    <Compile Include="Peripherals\Printer.cs" />
-    <Compile Include="Peripherals\Rs232Registers.cs" />
-    <Compile Include="Peripherals\Rs232Link.cs" />
-    <Compile Include="Peripherals\Rs232Device.cs" />
-    <Compile Include="Peripherals\AudioOut.cs" />
-    <Compile Include="Peripherals\VzKeyTable.cs" />
-    <Compile Include="Vnc\CliOptions.cs" />
-    <Compile Include="Vnc\HeadlessVncRunner.cs" />
-    <Compile Include="Vnc\RealtimeClockPacer.cs" />
-    <Compile Include="Vnc\VncController.cs" />
-    <Compile Include="Vnc\VncServer.cs" />
-    <Compile Include="Vnc\X11KeysymMapper.cs" />
-    <Compile Include="Peripherals\SoundPlayerWrapper.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Screen\ExtendedGraphicsModeFlags.cs" />
-    <Compile Include="Screen\GraphicsPainter.cs" />
-    <Compile Include="Screen\IAnnotator.cs" />
-    <Compile Include="Screen\ImageGraphicsPainter.cs" />
-    <Compile Include="Screen\ScreenConstants.cs" />
-    <Compile Include="Screen\SearchResultsAnnotator.cs" />
-    <Compile Include="Screen\CharacterScreen.cs" />
-    <Compile Include="StatusUpdater.cs" />
-    <Compile Include="SystemTime.cs" />
-    <Compile Include="Z80DotNetClockSynchronizer.cs" />
-    <Compile Include="Z80dotNetCpuAdapter.cs" />
-    <Compile Include="Z80dotNetMemoryAccessor.cs" />
-    <Compile Include="IDrive.cs" />
-    <Compile Include="Peripherals\Disk.cs" />
-    <Compile Include="Peripherals\FluxDisk.cs" />
-    <Compile Include="Peripherals\FluxDrive.cs" />
-    <Compile Include="Peripherals\ScpImage.cs" />
-    <Compile Include="Peripherals\DiskConverter.cs" />
-    <Compile Include="Peripherals\DiskImageValidator.cs" />
-    <Compile Include="Peripherals\Drive.cs" />
-    <Compile Include="Peripherals\SectorChangeLog.cs" />
-    <Compile Include="Peripherals\IPeripheral.cs" />
-    <Compile Include="Peripherals\MemoryLatch.cs" />
-    <Compile Include="Peripherals\Keyboard.cs" />
-    <Compile Include="Peripherals\PeripheralRouter.cs" />
-    <Compile Include="Peripherals\Rom.cs" />
-    <Compile Include="Peripherals\VideoMemory.cs" />
-    <Compile Include="Screen\DirectBitmap.cs" />
-    <Compile Include="Debugger\frmAssembler.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmAssembler.Designer.cs">
-      <DependentUpon>frmAssembler.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmBasicEditor.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmBasicEditor.Designer.cs">
-      <DependentUpon>frmBasicEditor.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmBasicDebugger.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmBasicDebugger.Designer.cs">
-      <DependentUpon>frmBasicDebugger.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmMemoryView.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmMemoryView.Designer.cs">
-      <DependentUpon>frmMemoryView.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmDiskLayout.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmDiskLayout.Designer.cs">
-      <DependentUpon>frmDiskLayout.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\ExecutionProfiler.cs" />
-    <Compile Include="Debugger\AddressLabels.cs" />
-    <Compile Include="Debugger\DiskSectorScanner.cs" />
-    <Compile Include="Debugger\DiskDriveVisuals.cs" />
-    <Compile Include="Debugger\TrackRingsView.cs">
-      <SubType>Component</SubType>
-    </Compile>
-    <Compile Include="Debugger\Z80Disassembler.cs" />
-    <Compile Include="Debugger\BasicSysVars.cs" />
-    <Compile Include="Debugger\BasicVariableTable.cs" />
-    <Compile Include="Debugger\BasicDebuggerController.cs" />
-    <Compile Include="Assembler\AssemblerError.cs" />
-    <Compile Include="Assembler\AssemblerResult.cs" />
-    <Compile Include="Assembler\IAssembler.cs" />
-    <Compile Include="Assembler\SjasmplusAssembler.cs" />
-    <Compile Include="Assembler\FallbackAssembler.cs" />
-    <Compile Include="Assembler\OpcodeEncoder.cs" />
-    <Compile Include="Debugger\SectorHoverCard.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\SectorActivityTracker.cs" />
-    <Compile Include="Debugger\frmReferences.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmExecutionProfile.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmExecutionProfile.Designer.cs">
-      <DependentUpon>frmExecutionProfile.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Debugger\frmDebug.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="Debugger\frmDebug.Designer.cs">
-      <DependentUpon>frmDebug.cs</DependentUpon>
-    </Compile>
-    <Compile Include="Screen\PngFontLoader.cs" />
-    <Compile Include="Screen\FormsGraphicsPainter.cs" />
-    <Compile Include="Screen\IFontLoader.cs" />
-    <Compile Include="Screen\Renderer.cs" />
-    <Compile Include="Screen\GraphicsModeRenderer.cs" />
-    <Compile Include="TextboxValidation.cs" />
-    <Compile Include="VzConstants.cs" />
-    <Compile Include="frmMain.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmMain.Designer.cs">
-      <DependentUpon>frmMain.cs</DependentUpon>
-    </Compile>
-    <Compile Include="frmScreen.cs">
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="frmScreen.Designer.cs">
-      <DependentUpon>frmScreen.cs</DependentUpon>
-    </Compile>
-    <Compile Include="InterruptSource.cs" />
-    <Compile Include="MemUtils.cs" />
-    <Compile Include="Program.cs" />
-    <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="VzFile.cs" />
-    <Compile Include="FileIO.cs" />
-    <Compile Include="Screen\TextModeRenderer.cs" />
-    <Content Include="Roms\VZ300_PaulDos.rom">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <None Include="UI Images\OpenVzFile.png" />
-    <None Include="UI Images\SaveBasicProgram.png" />
-    <None Include="UI Images\exit.png" />
-    <None Include="UI Images\SaveDiskImage2.png" />
-    <None Include="UI Images\SaveDiskImage.jpg" />
-    <None Include="UI Images\OpenDiskImage.png" />
-    <None Include="UI Images\SaveMachineCode.png" />
-    <None Include="UI Images\Open.png" />
-    <None Include="UI Images\Save.png" />
-    <None Include="UI Images\runMachineCode.png" />
-    <None Include="UI Images\unpause.png" />
-    <None Include="UI Images\Pause.png" />
-    <None Include="UI Images\Run.png" />
-    <None Include="UI Images\ExtractText.ico" />
-    <None Include="UI Images\key2.ico" />
-    <None Include="UI Images\key.ico" />
-    <None Include="UI Images\paste.ico" />
-    <None Include="UI Images\CopyImage.ico" />
-    <None Include="UI Images\CopyText.ico" />
-    <None Include="UI Images\greenFolderOpen.ico" />
-    <None Include="UI Images\greenFolder.ico" />
-    <EmbeddedResource Include="Debugger\frmDriveWatcher.resx">
-      <DependentUpon>frmDriveWatcher.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Debugger\frmProgramView.resx">
-      <DependentUpon>frmProgramView.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="frmFolderView.resx">
-      <DependentUpon>frmFolderView.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="frmMain.resx">
-      <DependentUpon>frmMain.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Debugger\frmAssembler.resx">
-      <DependentUpon>frmAssembler.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Debugger\frmMemoryView.resx">
-      <DependentUpon>frmMemoryView.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Debugger\frmDebug.resx">
-      <DependentUpon>frmDebug.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="frmScreenLogView.resx">
-      <DependentUpon>frmScreenLogView.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="frmPrinterView.resx">
-      <DependentUpon>frmPrinterView.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Properties\Resources.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
-      <SubType>Designer</SubType>
-    </EmbeddedResource>
-    <Compile Include="Properties\Resources.Designer.cs">
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Resources.resx</DependentUpon>
-      <DesignTime>True</DesignTime>
-    </Compile>
-    <None Include="packages.config" />
-    <None Include="Properties\Settings.settings">
-      <Generator>SettingsSingleFileGenerator</Generator>
-      <LastGenOutput>Settings.Designer.cs</LastGenOutput>
-    </None>
-    <Compile Include="Properties\Settings.Designer.cs">
-      <AutoGen>True</AutoGen>
-      <DependentUpon>Settings.settings</DependentUpon>
-      <DesignTimeSharedInput>True</DesignTimeSharedInput>
-    </Compile>
     <Content Include="Fonts\font.png">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
@@ -391,30 +53,20 @@
     <Content Include="Roms\VZ300.ROM">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
+    <Content Include="Roms\VZ300_PaulDos.rom">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Was a None item with CopyToOutputDirectory=Always, which never
+         copied; the app loads VZDOS.ROM from the output directory at runtime. -->
+    <Content Include="Roms\VZDOS.ROM">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </Content>
     <Content Include="SavedFiles\test1.dsk">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="Tools\sjasmplus.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <None Include="Roms\VZDOS.ROM">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </None>
   </ItemGroup>
-  <ItemGroup>
-    <None Include="App.config" />
-  </ItemGroup>
-  <ItemGroup>
-    <BootstrapperPackage Include=".NETFramework,Version=v4.7.2">
-      <Visible>False</Visible>
-      <ProductName>Microsoft .NET Framework 4.7.2 %28x86 and x64%29</ProductName>
-      <Install>true</Install>
-    </BootstrapperPackage>
-    <BootstrapperPackage Include="Microsoft.Net.Framework.3.5.SP1">
-      <Visible>False</Visible>
-      <ProductName>.NET Framework 3.5 SP1</ProductName>
-      <Install>false</Install>
-    </BootstrapperPackage>
-  </ItemGroup>
-  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
 </Project>
