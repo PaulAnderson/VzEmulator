@@ -153,5 +153,108 @@ namespace VzEmulator.Tests.Unit.Disk
             Assert.Null(scanner.FileOf(0, 0));
             Assert.Null(scanner.FileOf(1, 5));
         }
+
+        //A scanner over a one-track medium shaped and filled directly: the damage tests
+        //hand it bytes the strict loader would refuse to mount, so the medium is built
+        //the way the drive holds one rather than loaded as a file.
+        private static DiskSectorScanner ScannerOver(byte[] trackImage)
+        {
+            var disk = new Disk();
+            disk.Reshape(1, DiskImageFactory.TrackLength, DiskImageFactory.SectorsPerTrack);
+            for (var i = 0; i < trackImage.Length; i++)
+                disk[i] = trackImage[i];
+            var scanner = new DiskSectorScanner();
+            scanner.Scan(disk);
+            return scanner;
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorRecord_OnAValidSlot_ReadsTheRecordFraming()
+        {
+            var scanner = ScannerOver(DiskImageFactory.BuildSlotImage(1));
+            SectorRecordInfo record;
+
+            //Slot 1 holds sector 11 in the standard interleave.
+            Assert.True(scanner.TryGetSectorRecord(0, 1, out record));
+            Assert.Equal(new byte[] { 0xFE, 0xE7, 0x18, 0xC3, 0x00, 0x0B, 0x0B }, record.Idam);
+            Assert.Equal(0, record.IdamTrack);
+            Assert.Equal(11, record.IdamSector);
+            Assert.True(record.IdamTrackValid);
+            Assert.True(record.IdamChecksumValid);
+            Assert.Equal(new byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00 }, record.Gap1);
+            Assert.Equal(new byte[] { 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0xC3, 0x18, 0xE7, 0xFE }, record.Gap2);
+
+            //Every pattern sums to the same total, so the stored checksum and the
+            //sum agree.
+            Assert.True(record.DataChecksumValid);
+            Assert.Equal(0x4FC0, record.StoredDataChecksum);
+            Assert.Equal(record.ComputedDataChecksum, record.StoredDataChecksum);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorRecord_OnABlankTrack_HasNoHeader()
+        {
+            var scanner = ScannerOver(new byte[DiskImageFactory.TrackLength]);
+            SectorRecordInfo record;
+
+            Assert.False(scanner.TryGetSectorRecord(0, 0, out record));
+            Assert.Null(record);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorRecord_OnADamagedIdamChecksum_ReportsItInvalid()
+        {
+            var image = DiskImageFactory.BuildSlotImage(1);
+            image[DiskImageFactory.RecordSize + 13] ^= 0xFF;   //slot 1's IDAM checksum byte
+            var scanner = ScannerOver(image);
+
+            //The header no longer verifies, so the slot is damaged - but the marker is
+            //still there to be read, and the data behind it still adds up.
+            Assert.Equal(SectorFillState.Damaged, scanner.StateOf(0, 1));
+            SectorRecordInfo record;
+            Assert.True(scanner.TryGetSectorRecord(0, 1, out record));
+            Assert.Equal(0xF4, record.IdamChecksum);           // 0x0B flipped
+            Assert.True(record.IdamTrackValid);
+            Assert.False(record.IdamChecksumValid);
+            Assert.True(record.DataChecksumValid);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorRecord_OnCorruptedData_ReportsTheChecksumMismatch()
+        {
+            var image = DiskImageFactory.BuildSlotImage(1);
+            image[DiskImageFactory.RecordSize + DiskImageFactory.DataAt] ^= 0x01;   //first data byte
+            var scanner = ScannerOver(image);
+
+            Assert.Equal(SectorFillState.Damaged, scanner.StateOf(0, 1));
+            SectorRecordInfo record;
+            Assert.True(scanner.TryGetSectorRecord(0, 1, out record));
+            Assert.True(record.IdamChecksumValid);
+            Assert.False(record.DataChecksumValid);
+            Assert.Equal(0x4FC0, record.StoredDataChecksum);
+            Assert.Equal(0x4FC1, record.ComputedDataChecksum);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SectorRecord_OnAMislabelledHeader_ReportsTheTrackMismatch()
+        {
+            var image = DiskImageFactory.BuildSlotImage(1);
+            image[DiskImageFactory.RecordSize + 11] = 5;                   //IDAM declares track 5...
+            image[DiskImageFactory.RecordSize + 13] = (byte)((5 + 11) & 0xFF);   //...with a checksum that fits it
+            var scanner = ScannerOver(image);
+
+            //The header is internally consistent - its own checksum is right - but it
+            //does not describe this slot's track, and that is the fault the record says.
+            SectorRecordInfo record;
+            Assert.True(scanner.TryGetSectorRecord(0, 1, out record));
+            Assert.Equal(5, record.IdamTrack);
+            Assert.False(record.IdamTrackValid);
+            Assert.True(record.IdamChecksumValid);
+        }
     }
 }

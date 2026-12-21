@@ -24,7 +24,7 @@ namespace VzEmulator.Tests.Support
 
         // Data bytes live in the 0x80..0xBF range: never zero, never a directory
         // record type, never a control character - and every sector's sum is
-        // 0x5F80, so no checksum byte can pose as a CR or LF either.
+        // the same, so no checksum byte can pose as a CR or LF either.
         public static byte[] Pattern(int seed)
         {
             var data = new byte[DataLength];

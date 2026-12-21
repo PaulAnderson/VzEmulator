@@ -43,6 +43,39 @@ namespace VzEmulator.Debugger
         public string ParentDirectory;
     }
 
+    //What the physical record framing one sector's slot holds: the gap and header bytes
+    //around the slot's data, the IDAM's declared track and sector and their checksum, and
+    //the data checksum as stored against the sum the data actually adds to. Every byte is
+    //what the medium holds, not what it should hold - a slot whose header declares the
+    //wrong track, or whose checksums do not add up, says so here rather than being folded
+    //into the fill state. A sector the scan found no header candidate for has no record.
+    public class SectorRecordInfo
+    {
+        //The seven bytes before the IDAM marker - the gap1 (six sync bytes and its zero),
+        //or whatever sits there if the medium does not.
+        public byte[] Gap1;
+        //The IDAM itself: FE E7 18 C3, the declared track, the declared sector, and the
+        //checksum byte that should be (track + sector) & 0xFF.
+        public byte[] Idam;
+        //The ten bytes after the IDAM: five sync bytes, the gap's zero, then the IDAM
+        //marker read backwards as the end marker.
+        public byte[] Gap2;
+        public int IdamTrack;
+        public int IdamSector;
+        public byte IdamChecksum;
+        //Whether the IDAM's declared track is the track the slot sits on, and whether its
+        //checksum byte matches the declared track and sector.
+        public bool IdamTrackValid;
+        public bool IdamChecksumValid;
+        //The absolute offset of the 128 data bytes, as the scan settled on it.
+        public int DataOffset;
+        //The two checksum bytes the medium holds after the data, little-endian, against
+        //the sum the data bytes actually add to - and whether they are the same number.
+        public ushort StoredDataChecksum;
+        public ushort ComputedDataChecksum;
+        public bool DataChecksumValid;
+    }
+
     //What a single sector's link says about the file the directory chains through it: which
     //file, how far into its chain the sector sits, the address the sector's 126 bytes load
     //at, and the link bytes it holds at 126 and 127. A sector no file claims has no entry.
@@ -118,6 +151,10 @@ namespace VzEmulator.Debugger
         //filled in by ScanSlot. A slot whose data never verified reads at the stock
         //offset: its bytes are untrustworthy either way.
         private int[] sectorDataAt;
+        //Where each slot's IDAM marker - the FE of its header - sits, absolute within the
+        //medium, filled in by ScanSlot: the verifying header when there is one, the first
+        //header candidate otherwise, and -1 when the slot holds no marker at all.
+        private int[] sectorHeaderAt;
         private readonly List<DiskFile> files = new List<DiskFile>();
         private readonly Dictionary<int, SectorLinkInfo> sectorLinks = new Dictionary<int, SectorLinkInfo>();
         //How many of each file's claimed sectors fail to verify, filled in with the chain
@@ -186,6 +223,7 @@ namespace VzEmulator.Debugger
             }
             sectorStates = new SectorFillState[TrackCount * SectorsPerTrack];
             sectorDataAt = new int[TrackCount * SectorsPerTrack];
+            sectorHeaderAt = new int[TrackCount * SectorsPerTrack];
             allocatedSector = new bool[TrackCount * SectorsPerTrack];
             trackHasRecords = new bool[TrackCount];
             trackHasData = new bool[TrackCount];
@@ -211,6 +249,54 @@ namespace VzEmulator.Debugger
         {
             EnsureScanned();
             return ReadSectorData(track, slot);
+        }
+
+        //The physical record framing of one sector's slot as the medium holds it: the gap
+        //bytes around the header, the IDAM's declared track, sector and checksum, and the
+        //data checksum as stored against the sum the data adds to. False when the slot
+        //holds no header marker at all - a track that was never formatted - rather than a
+        //record whose bytes fail to verify: that record is here, with its faults stated.
+        public bool TryGetSectorRecord(int track, int slot, out SectorRecordInfo info)
+        {
+            info = null;
+            EnsureScanned();
+            int at = track * TrackLength + slot * SectorSlotLength;
+            int headerAt = sectorHeaderAt[track * SectorsPerTrack + slot];
+            if (headerAt < 0)
+                return false;
+
+            var idam = ReadBytesAt(headerAt, 7);
+            info = new SectorRecordInfo
+            {
+                Gap1 = ReadBytesAt(headerAt - 7, 7),
+                Idam = idam,
+                Gap2 = ReadBytesAt(headerAt + 7, 10),
+                IdamTrack = idam[4],
+                IdamSector = idam[5],
+                IdamChecksum = idam[6],
+            };
+            info.IdamTrackValid = info.IdamTrack == track;
+            info.IdamChecksumValid = info.IdamChecksum == (byte)((info.IdamTrack + info.IdamSector) & 0xFF);
+
+            int dataAt = sectorDataAt[track * SectorsPerTrack + slot];
+            info.DataOffset = dataAt;
+            int sum = 0;
+            for (int i = 0; i < 128; i++)
+                sum += ByteAt(dataAt + i);
+            info.ComputedDataChecksum = (ushort)(sum & 0xFFFF);
+            info.StoredDataChecksum = (ushort)(ByteAt(dataAt + 128) | (ByteAt(dataAt + 129) << 8));
+            info.DataChecksumValid = info.StoredDataChecksum == info.ComputedDataChecksum;
+            return true;
+        }
+
+        //A run of medium bytes, read one at a time so a window that hangs off either end
+        //of the medium reads zeros rather than throwing - the same rule ByteAt keeps.
+        private byte[] ReadBytesAt(int offset, int length)
+        {
+            var bytes = new byte[length];
+            for (int i = 0; i < length; i++)
+                bytes[i] = ByteAt(offset + i);
+            return bytes;
         }
 
         //The files the directory claims, in directory order. Empty when the medium holds
@@ -753,12 +839,15 @@ namespace VzEmulator.Debugger
             //candidate whose track byte and checksum verify.
             bool sawHeader = false;
             int headerAt = -1;
+            int firstHeaderAt = -1;
             for (int h = HeaderAt - HeaderWindow; h <= HeaderAt + HeaderWindow; h++)
             {
                 if (ByteAt(at + h) != 0xFE || ByteAt(at + h + 1) != 0xE7
                     || ByteAt(at + h + 2) != 0x18 || ByteAt(at + h + 3) != 0xC3)
                     continue;
                 sawHeader = true;
+                if (firstHeaderAt < 0)
+                    firstHeaderAt = h;
                 if (ByteAt(at + h + 4) == track
                     && ByteAt(at + h + 6) == ((track + ByteAt(at + h + 5)) & 0xFF))
                 {
@@ -798,6 +887,10 @@ namespace VzEmulator.Debugger
                 }
             }
             sectorDataAt[track * SectorsPerTrack + slot] = at + readAt;
+            sectorHeaderAt[track * SectorsPerTrack + slot] =
+                headerAt >= 0 ? at + headerAt
+                : sawHeader ? at + firstHeaderAt
+                : -1;
 
             if (headerAt < 0)
                 reading.State = sawHeader || reading.HasData ? SectorFillState.Damaged : SectorFillState.Blank;

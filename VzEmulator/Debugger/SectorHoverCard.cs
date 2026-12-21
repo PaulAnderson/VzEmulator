@@ -7,8 +7,10 @@ using VzEmulator.Debug;
 
 namespace VzEmulator.Debugger
 {
-    //A floating card that shows one sector in full: its 128 data bytes as a hex dump with
-    //the chain link bytes marked, and beneath them an interpretation of whatever the sector
+    //A floating card that shows one sector in full: the record framing the medium holds
+    //around it - the gaps, the IDAM and its checksum, the data checksum - its 128 data
+    //bytes as a hex dump with the chain link bytes marked, and beneath them an
+    //interpretation of whatever the sector
     //holds - the directory's records when it is one of the directory's own, the BASIC of a
     //tokenised file read back into words, the Z80 a binary file is made of, the text a data
     //file carries, or the allocation bitmap's whole-disk picture. The same card serves two
@@ -333,7 +335,8 @@ namespace VzEmulator.Debugger
             bool claimed = scanner.TryGetSectorLink(track, slot, out link);
             var data = scanner.SectorDataOf(track, slot);   //the sector's 128 data bytes
 
-            var header = new StringBuilder("T" + track + " S" + sectorOfSlot(slot));
+            var sector = sectorOfSlot(slot);
+            var header = new StringBuilder("T" + track + " S" + sector);
             if (claimed)
             {
                 header.Append(" | ").Append(link.Name)
@@ -342,6 +345,14 @@ namespace VzEmulator.Debugger
                 header.Append(link.NextTrack == 0 && link.NextSector == 0
                     ? " | end of file"
                     : " | next T" + link.NextTrack + " S" + link.NextSector);
+            }
+            else if (track == 0 && state != SectorFillState.Blank && IsDirectorySector(sector))
+            {
+                header.Append(" | ").Append(DirectoryFileCount(data) > 0 ? "Directory" : "Empty Directory sector");
+            }
+            else if (track == 0 && state != SectorFillState.Blank && IsAllocationSector(sector))
+            {
+                header.Append(" | Allocation table");
             }
             else
             {
@@ -352,6 +363,12 @@ namespace VzEmulator.Debugger
             title = header.ToString();
             lines.Add(new CardLine { Text = title });
             lines.Add(new CardLine { Text = "" });
+
+            if (state != SectorFillState.Blank)
+            {
+                AddSectorRecordPane(lines, track, slot);
+                lines.Add(Note("Data:"));
+            }
 
             AddHexDump(lines, data);
 
@@ -371,12 +388,23 @@ namespace VzEmulator.Debugger
                 return lines;
             }
 
-            if (track == 0 && slot <= 14 && TryAddDirectoryPane(lines, data))
-                return lines;
-            if (track == 0 && slot == 15)
+            //Track 0's own map, by sector number rather than slot index: under the
+            //stock interleave slot 13 holds sector 15, so dispatching on the slot
+            //sent the bitmap's card - and the directory's - down the wrong pane.
+            if (track == 0 && !claimed)
             {
-                AddAllocationPane(lines);
-                return lines;
+                if (IsDirectorySector(sector))
+                {
+                    //An empty directory sector's bytes are already above; the title
+                    //says what they are and there is nothing else to add.
+                    TryAddDirectoryPane(lines, data);
+                    return lines;
+                }
+                if (IsAllocationSector(sector))
+                {
+                    AddAllocationPane(lines);
+                    return lines;
+                }
             }
 
             if (claimed)
@@ -384,6 +412,65 @@ namespace VzEmulator.Debugger
             else
                 AddDisassemblyPane(lines, track, slot, null, data, "no file claims this data - sector-local, base $0000");
             return lines;
+        }
+
+        //The slot's physical record framing as the medium holds it: the gaps and header
+        //bytes around the data, and whether either checksum - the IDAM's or the data's -
+        //still adds up. A line is red when the thing it names does not verify, so a damaged
+        //record says which part of it failed rather than only that the sector is.
+        private void AddSectorRecordPane(List<CardLine> lines, int track, int slot)
+        {
+            SectorRecordInfo record;
+            if (!scanner.TryGetSectorRecord(track, slot, out record))
+            {
+                //Header bytes that were never there: the track this slot sits on was not
+                //formatted, whatever else the medium holds.
+                lines.Add(Note("(no sector header on this track)"));
+                return;
+            }
+            lines.Add(Note("Sector Record:"));
+            lines.Add(new CardLine { Text = "  gap1     " + HexOf(record.Gap1) });
+            lines.Add(RecordVerdictLine(record, track));
+            lines.Add(new CardLine { Text = "  gap2     " + HexOf(record.Gap2) });
+
+            var checksum = new StringBuilder("  checksum " + record.StoredDataChecksum.ToString("X4"));
+            bool checksumOk = record.DataChecksumValid;
+            if (!checksumOk)
+                checksum.Append(" BAD - sum of data is " + record.ComputedDataChecksum.ToString("X4"));
+            else
+                checksum.Append(" ok");
+            lines.Add(new CardLine
+            {
+                Text = checksum.ToString(),
+                Colour = checksumOk ? Color.Empty : DiskVisuals.DamagedColour,
+            });
+        }
+
+        //The IDAM's own line: its bytes, then whether the header it declares is this
+        //slot's and whether its checksum byte still says (track + sector) & 0xFF.
+        private static CardLine RecordVerdictLine(SectorRecordInfo record, int track)
+        {
+            var text = new StringBuilder("  idam     " + HexOf(record.Idam) + "   ");
+            if (!record.IdamTrackValid)
+                text.Append("track BAD - the slot sits on T" + track);
+            else if (!record.IdamChecksumValid)
+                text.Append("checksum BAD - want " + ((record.IdamTrack + record.IdamSector) & 0xFF).ToString("X2"));
+            else
+                text.Append("header ok");   //the IDAM's own verdict; "checksum ok" belongs to the data's line below
+            bool ok = record.IdamTrackValid && record.IdamChecksumValid;
+            return new CardLine { Text = text.ToString(), Colour = ok ? Color.Empty : DiskVisuals.DamagedColour };
+        }
+
+        private static string HexOf(byte[] bytes)
+        {
+            var hex = new StringBuilder();
+            foreach (var b in bytes)
+            {
+                if (hex.Length > 0)
+                    hex.Append(' ');
+                hex.Append(b.ToString("X2"));
+            }
+            return hex.ToString();
         }
 
         //The sector's bytes as eight rows of sixteen: an offset, the hex, and the bytes as
@@ -434,6 +521,44 @@ namespace VzEmulator.Debugger
                 case 'S': return "Subdirectory";
                 default: return "file";
             }
+        }
+
+        //Track 0's own map in the format's terms: the fifteen directory sectors and
+        //sector 15 the allocation bitmap. These speak sector numbers - the card's
+        //dispatch must not read a slot index as a sector, or under an interleaved
+        //medium the bitmap and the directory get the wrong reading.
+        private const int BitmapSector = 15;
+
+        internal static bool IsDirectorySector(int sector)
+        {
+            return sector >= 0 && sector < BitmapSector;
+        }
+
+        internal static bool IsAllocationSector(int sector)
+        {
+            return sector == BitmapSector;
+        }
+
+        //How many of a directory sector's eight 16-byte records name a file: the
+        //letters the directory holds (Text, Binary, Data, Subdirectory), read to the
+        //first record that is not one, the same stop AddDirectoryRows honours.
+        internal static int DirectoryFileCount(byte[] data)
+        {
+            int found = 0;
+            for (int at = 0; at + 16 <= data.Length; at += 16)
+            {
+                if (!IsFileRecordType(data[at]))
+                    break;
+                found++;
+            }
+            return found;
+        }
+
+        //Whether a record's type byte names a file at all: a letter, and not one of
+        //the codes at or above 0x80 that say the sector is not the directory's.
+        private static bool IsFileRecordType(byte type)
+        {
+            return type < 0x80 && type >= 'A' && type <= 'Z';
         }
 
         //What a sector holds when no file claims it, in the header's own words.
@@ -645,7 +770,7 @@ namespace VzEmulator.Debugger
             int found = AddDirectoryRows(rows, data);
             if (found == 0)
                 return false;
-            lines.Add(Note("directory records:"));
+            lines.Add(Note("Directory Records:"));
             lines.AddRange(rows);
             AddLoopAlerts(lines);
             return true;
@@ -687,7 +812,7 @@ namespace VzEmulator.Debugger
                 if (type >= 0x80)
                     break;    // not a directory record: the sector is not the directory's
                 string name = DiskSectorScanner.ReadDosName(data, at + 2);
-                if (type >= 'A' && type <= 'Z')
+                if (IsFileRecordType(type))
                 {
                     found++;
                     int startTrack = data[at + 10];
@@ -696,7 +821,7 @@ namespace VzEmulator.Debugger
                     int endAddress = data[at + 14] | (data[at + 15] << 8);
                     rows.Add(new CardLine
                     {
-                        Text = string.Format("{0}:    {1,-10} T{2,2} S{3,2}  ${4:X4}-${5:X4}  ({6})",
+                        Text = string.Format("{0}:    {1,-10} T{2,2} S{3,2}  ${4:X4}-${5:X4}  ({6} bytes)",
                             (char)type, name, startTrack, startSector, startAddress, endAddress,
                             endAddress - startAddress + 1),
                         HighlightStart = -1, HighlightLength = 0,
@@ -744,7 +869,7 @@ namespace VzEmulator.Debugger
         //A window onto a file's concatenated chain image, so the disassembler sees the
         //file as the memory it loads into rather than as sectors strung end to end. Reads
         //only: a card interprets, it never writes.
-        private class ChainImageAccessor : IMemoryAccessor
+        internal class ChainImageAccessor : IMemoryAccessor
         {
             private readonly byte[] image;
             private readonly int baseAddress;
@@ -755,7 +880,12 @@ namespace VzEmulator.Debugger
                 this.baseAddress = baseAddress;
             }
 
-            public int Size { get { return image.Length; } }
+            //Size is the top of the mapped address space, not the image's length: the
+            //image sits at baseAddress, so the space runs from baseAddress to
+            //baseAddress + image.Length. Callers that stop where Size says the
+            //address space ends (the disassembler, for one) must not stop before
+            //the image has begun.
+            public int Size { get { return baseAddress + image.Length; } }
 
             public byte this[int address]
             {
