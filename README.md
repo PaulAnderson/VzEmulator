@@ -45,33 +45,33 @@ An emulator for the 8-bit VZ200/300 Computer
 ### Memory Editor
 ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/MemoryEditor.png)
 
-### Degug CPU state
+### Debug CPU state
 ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/CpuState.png)
 
 ### Disk Editor
 ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/DiskEditor.png)
 
 ### Basic Program Editor
- ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic Editor.png)
+ ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic%20Editor.png)
 
 ### Basic Debugger
 #### Program & Breakpoints
- ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic Debugger Program View.png)
+ ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic%20Debugger%20Program%20View.png)
 #### Variables
- ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic Debugger Variables.png)
+ ![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Basic%20Debugger%20Variables.png)
 
 ### Disk Visualiser
 #### Logical view - idealised sector representation, showing tracks divided exactly into 16 sectors, and thier data density.
-![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/disk visualiser logical view.png)
+![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/disk%20visualiser%20logical%20view.png)
 #### Logical view - as above, and shows sectors allocated to files
-![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/disk visualiser logical view programs.png)
+![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/disk%20visualiser%20logical%20view%20programs.png)
 #### Original Positions - for disks imported from raw flux files (.scp) shows sectors in their original locations, referenced to the index hole.
 Note the spiral layout as the original VZ300 Drive used to format this disk did not reference sector 0 to the the index hole.
-![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk visualiser original sector positions.png)
+![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk%20visualiser%20original%20sector%20positions.png)
 ### Original track length with sector 0 aligned and sector view
 As above, but each track is rotated so that sector 0 starts at 12 o'clock. Note ~2 sectors worth of each track is left unrecorded, and track lengths varied. This is for historic interest as does not affect operation. Once a disk is loaded as a .scp and exported a .dsk, the physical layout is lost. Also in this view - hovering the mouse pointer over a sector brings up a preview of that sector's contents.
-![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk visualiser program sector view.png)
+![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk%20visualiser%20program%20sector%20view.png)
 
 ### Disk Browser
 This screen allows you to open a disk image or select the current mounted disk and view/extract/add .vz files, as well as view and copy basic programs as text
-![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk Browser.png)
+![](https://raw.githubusercontent.com/PaulAnderson/VzEmulator/master/Screenshots/Disk%20Browser.png)
