@@ -114,8 +114,10 @@ namespace VzEmulator.Tests.Unit.Disk
                 disk[1234] = 0x5A;   //a blank disk has no sectors, so no checksum is recalculated
                 disk.SaveDiskImage(path);
 
+                //A disk that has never seen a file saves at the standard size -
+                //its zero trailing gap is not part of the image.
                 Assert.True(File.Exists(path));
-                Assert.Equal(99200, new FileInfo(path).Length);
+                Assert.Equal(Disk.StandardImageSize, new FileInfo(path).Length);
 
                 var reloaded = new Disk();
                 reloaded.LoadDiskImage(path);
@@ -173,6 +175,142 @@ namespace VzEmulator.Tests.Unit.Disk
             var lastSlot = 15 * DiskImageFactory.RecordSize;
             var data = disk.GetContents(39 * DiskImageFactory.TrackLength + lastSlot + DiskImageFactory.DataAt, 128);
             Assert.Equal(DiskImageFactory.Pattern(39 * 16 + 5), data);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void IsStandardImage_RecognisesTheStandardShapes()
+        {
+            //The standard size itself - a stock image with the trailing gap gone...
+            Assert.True(Disk.IsStandardImage(new byte[Disk.StandardImageSize]));
+
+            //...and the stock size wearing an all-zero trailing gap: the gap
+            //carries nothing, so it is the same image and counts as standard too.
+            Assert.True(Disk.IsStandardImage(DiskImageFactory.BuildSlotImage(40)));
+
+            //A gap that holds anything else is filler with data in it, not format.
+            var gapped = DiskImageFactory.BuildSlotImage(40);
+            gapped[99199] = 0xFF;
+            Assert.False(Disk.IsStandardImage(gapped));
+
+            //One byte short of the standard size really is truncated.
+            Assert.False(Disk.IsStandardImage(new byte[Disk.StandardImageSize - 1]));
+
+            Assert.False(Disk.IsStandardImage(null));
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SaveDiskImage_KeepsAStandardImageAtTheStandardSize()
+        {
+            //A 99,184-byte file stays 99,184: the trailing gap is not part of
+            //the image and never grows back on save.
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            try
+            {
+                var disk = new Disk();
+                disk.LoadDiskImage(DiskImageFactory.BuildSlotImage(40).Take(Disk.StandardImageSize).ToArray(), path);
+
+                //A byte inside the first record's data - not a header field, so
+                //no checksum is recalculated behind the indexer's back.
+                disk[30] = 0x5A;
+                disk.SaveDiskImage(path);
+
+                var saved = File.ReadAllBytes(path);
+                Assert.Equal(Disk.StandardImageSize, saved.Length);
+                Assert.Equal((byte)0x5A, saved[30]);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SaveDiskImage_NormalisesAZeroGapStockImageToTheStandardSize()
+        {
+            //A 99,200-byte file whose last 16 bytes are the gap's zeros is the
+            //standard image in disguise, so the save comes back at the standard
+            //size - the shape it will have from here on in.
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            try
+            {
+                var disk = new Disk();
+                disk.LoadDiskImage(DiskImageFactory.BuildSlotImage(40), path);
+                disk.SaveDiskImage(path);
+
+                Assert.Equal(Disk.StandardImageSize, new FileInfo(path).Length);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void SaveDiskImage_KeepsANonStandardImageWhole()
+        {
+            //A 99,200-byte file whose trailing gap holds something else is not
+            //the standard image, and is written back exactly as it came in.
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            try
+            {
+                var image = DiskImageFactory.BuildSlotImage(40);
+                image[99199] = 0xFF;
+                var disk = new Disk();
+                disk.LoadDiskImage(image, path);
+                disk.SaveDiskImage(path);
+
+                var saved = File.ReadAllBytes(path);
+                Assert.Equal(99200, saved.Length);
+                Assert.Equal((byte)0xFF, saved[99199]);
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
+        public void Autosave_KeepsTheStandardSize_AndPersistsTheLastSector()
+        {
+            //The file that ends before the gap: autosave arms against it, keeps
+            //it at its size, and still writes track 39's last record - which
+            //ends exactly at the file's end - back to it.
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dsk");
+            var disk = new Disk();
+            try
+            {
+                File.WriteAllBytes(path, DiskImageFactory.BuildSlotImage(40).Take(Disk.StandardImageSize).ToArray());
+                disk.LoadDiskImage(path);
+                disk.EnableAutosave(path);
+
+                Assert.Equal(Disk.StandardImageSize, new FileInfo(path).Length);
+
+                //Track 39's last record is sector 5, at 99,030; its data begins
+                //24 bytes in. The scan and write windows are the ones the drive
+                //hands the disk around a write to that track.
+                disk[99030 + 24] = 0x5A;
+                disk.OnSectorWriteComplete(94240, 99199, 99030, 99183, 0);
+
+                //The autosave stream still holds the file open, so read through
+                //a stream that shares its write.
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    Assert.Equal(Disk.StandardImageSize, file.Length);
+                    file.Seek(99054, SeekOrigin.Begin);
+                    Assert.Equal((byte)0x5A, file.ReadByte());
+                }
+            }
+            finally
+            {
+                //The autosave stream holds the file open; let it go before deleting.
+                disk.DisableAutosave();
+                if (File.Exists(path)) File.Delete(path);
+            }
         }
 
         [Trait("Category", Categories.Unit)]

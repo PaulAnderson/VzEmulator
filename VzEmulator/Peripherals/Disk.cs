@@ -24,6 +24,29 @@ namespace VzEmulator.Peripherals
         //Checksum: 2 Bytes
         static readonly Byte[] standardSectorOrder = new Byte[] { 0, 11, 6, 1, 12, 7, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5 };
 
+        //The standard disk image on disk: 40 tracks of sixteen 154-byte sector
+        //records with no trailing formatter gap - 99,184 bytes. A 99,200-byte
+        //image whose last 16 bytes are the gap's zeros carries nothing extra:
+        //it is the same image wearing filler, so it counts as standard too and
+        //the gap is ignored - saves come back at the standard size.
+        public const int StandardImageSize = 99184;
+
+        //Whether these bytes are a standard disk image: the standard size, or
+        //the stock size with an all-zero trailing formatter gap.
+        public static bool IsStandardImage(byte[] image)
+        {
+            if (image == null)
+                return false;
+            if (image.Length == StandardImageSize)
+                return true;
+            if (image.Length != 99200)
+                return false;
+            for (var i = StandardImageSize; i < image.Length; i++)
+                if (image[i] != 0)
+                    return false;
+            return true;
+        }
+
         //The interleave an eighteen-sector track is written with, taken from the T_INT18
         //table in PaulDos's own formatter, so a synthesised eighteen-sector disk lays
         //its sectors out the way the real thing does.
@@ -100,6 +123,12 @@ namespace VzEmulator.Peripherals
         private bool hasChanges;
         private string fileName;
         private byte[] contents;
+
+        //The length the file behind this disk is written at. A standard image
+        //keeps its standard size - the trailing formatter gap is not part of
+        //the image and never grows back - and zero means the whole in-memory
+        //image is written, as it always has been for anything non-standard.
+        private int saveLength;
 
         //Per-sector persistence: when a disk mounted from a file has autosave armed, a
         //write burst that completes a sector is written straight back to that file, so
@@ -215,6 +244,12 @@ namespace VzEmulator.Peripherals
             contents = new Byte[Size];
             WriteSectors(sectors);
             baseline = (byte[])contents.Clone();
+
+            //A disk that has never seen a file keeps the shape of the standard
+            //image: one in the standard shape - the stock size with nothing but
+            //the zero gap trailing it - saves at the standard size, so new disks
+            //are born 99,184 bytes rather than 99,200. Anything else saves whole.
+            saveLength = IsStandardImage(contents) ? StandardImageSize : 0;
         }
 
         //The geometry an image or a list of sectors tells: how many tracks it reaches,
@@ -350,6 +385,7 @@ namespace VzEmulator.Peripherals
             contents = new Byte[Size];
             baseline = (byte[])contents.Clone();
             sectorOrder = null;
+            saveLength = 0;   //a reshaped disk is no longer tied to any file's shape
         }
 
         public void LoadDiskImage(byte[] fileContents, string imageFileName = null)
@@ -365,6 +401,13 @@ namespace VzEmulator.Peripherals
                 //over without a file behind them - reports none, and any previous name is
                 //dropped with it.
                 fileName = imageFileName;
+
+                //What the backing file keeps: a standard image is written at the
+                //standard size, so the trailing gap never grows back on save; a
+                //zero-gap 99,200-byte file normalises to it. Anything else is
+                //written back whole, as before.
+                saveLength = IsStandardImage(fileContents) ? StandardImageSize : 0;
+
                 if (fileContents.Length>Size)
                 {
                     //An image larger than the stock geometry - more sectors per track, more
@@ -413,7 +456,16 @@ namespace VzEmulator.Peripherals
         private FileStream OpenForWrite(string path)
         {
             var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
-            if (stream.Length < contents.Length)
+            if (saveLength > 0)
+            {
+                //The file keeps the image's standard size in both directions: a
+                //short one is extended to it, and a stock-size one's trailing
+                //zero gap is trimmed off it.
+                var target = Math.Min(saveLength, contents.Length);
+                if (stream.Length != target)
+                    stream.SetLength(target);
+            }
+            else if (stream.Length < contents.Length)
                 stream.SetLength(contents.Length);
             return stream;
         }
@@ -495,10 +547,13 @@ namespace VzEmulator.Peripherals
 
                 //The whole image is written to a temp file and swapped in atomically, so
                 //a failure part-way through cannot leave the image file half-written.
+                //A standard image is written at the standard size - the trailing
+                //zero gap is not part of the image and never grows back.
+                var writeLength = saveLength > 0 ? Math.Min(saveLength, contents.Length) : contents.Length;
                 var tempPath = fileName + ".tmp";
                 using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
                 {
-                    stream.Write(contents, 0, contents.Length);
+                    stream.Write(contents, 0, writeLength);
                 }
                 if (File.Exists(fileName))
                     File.Replace(tempPath, fileName, null);
@@ -521,6 +576,7 @@ namespace VzEmulator.Peripherals
             //bring this disk's own contents along, so that per-sector persistence and
             //any later save do not quietly undo the reformat.
             var rebuilt = new Disk(FindSoftSectors(quiet: true));
+            rebuilt.saveLength = saveLength;   //the reformat keeps the file's shape
             rebuilt.SaveDiskImage(fileName);
 
             lock (fileLock)

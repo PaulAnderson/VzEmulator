@@ -450,10 +450,6 @@ namespace VzEmulator
         //now rather than only the events it has raised.
         public IDrive Drive => _machine.Drive;
 
-        //The stock geometry a mounted image can be persisted from as it stands: 40 tracks
-        //of 16 sectors, the size every .dsk in common circulation has.
-        private const int StandardDiskImageSize = 99200;
-
         //What the mount-choice dialog decided for an image that is not a standard .dsk.
         private enum MountChoice { Convert, MemoryOnly, Cancel }
 
@@ -504,7 +500,10 @@ namespace VzEmulator
             if (ScpImage.IsScpFormat(fileContents))
                 return LoadFluxCapture(fileName, fileContents, driveNo);
 
-            var originalIsStandard = fileContents.Length == StandardDiskImageSize;
+            //A standard image mounts against its own file: the standard size, or
+            //the stock size wearing an all-zero trailing gap. Disk decides, and
+            //saves keep whatever shape the file started in.
+            var originalIsStandard = Peripherals.Disk.IsStandardImage(fileContents);
             fileContents = InspectSectorImage(fileName, fileContents);
             if (fileContents == null)
                 return null; //the user called the import off
@@ -587,7 +586,7 @@ namespace VzEmulator
         private MountChoice OfferConvertOrMemory(string fileName)
         {
             var answer = MessageBox.Show(
-                string.Format("{0} is not a standard 99,200-byte disk image, so a running machine cannot save its changes back to it sector by sector.\n\nYes converts it to a standard .dsk now and mounts that, with autosave on.\nNo mounts it as it stands, in memory only - changes are kept only if you save them to a standard .dsk yourself.",
+                string.Format("{0} is not a standard disk image, so a running machine cannot save its changes back to it sector by sector. A standard image is 99,184 bytes, or 99,200 bytes whose last 16 bytes are all zero.\n\nYes converts it to a standard .dsk now and mounts that, with autosave on.\nNo mounts it as it stands, in memory only - changes are kept only if you save them to a standard .dsk yourself.",
                     Path.GetFileName(fileName)),
                 "Non-standard disk image", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (answer == DialogResult.Yes) return MountChoice.Convert;
