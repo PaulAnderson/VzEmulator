@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 using VzEmulator.Debug;
 
@@ -37,6 +38,9 @@ namespace VzEmulator
         private ushort _programStartWord;
         private int _currentLine; //0 = none, else the line number to tint
         private int _slowTick;
+        private TextBox _valueEditor; //the edit overlay shown over a value cell
+        private ListViewItem _editingItem; //the row being edited, null when none
+        private readonly HashSet<string> _expandedArrays = new HashSet<string>(); //array names shown with their element rows
 
         public frmBasicDebugger(MachinePresenter presenter, BasicDebuggerController controller, IIndexer memory)
         {
@@ -49,7 +53,9 @@ namespace VzEmulator
             lvVariables.Columns.Add("Type", 55);
             lvVariables.Columns.Add("Value", 470);
             lvVariables.Columns.Add("Addr", 80);
+            lvVariables.DoubleClick += lvVariables_DoubleClick;
 
+            SetupValueEditor();
             LoadPins();
 
             _timer.Interval = 100;
@@ -341,38 +347,71 @@ namespace VzEmulator
                 lstProgram.SelectedIndex = -1;
         }
 
+        //A DIM'd array's element rows folded into one collapsible row: the array's name
+        //and its elements in slot order.
+        private class ArrayGroup
+        {
+            public string Name;
+            public readonly List<BasicVariableInfo> Elements = new List<BasicVariableInfo>();
+        }
+
         private void RefreshVariables()
         {
+            //An edit in progress owns the list: rebuilding it would orphan the overlay,
+            //so hold off - the commit refreshes. An edit the machine no longer permits
+            //(resumed elsewhere) is cancelled.
+            if (_editingItem != null)
+            {
+                if (CanEditVariable())
+                    return;
+                _editingItem = null;
+                _valueEditor.Visible = false;
+            }
+
             var found = new List<BasicVariableInfo>();
             if (_supported)
-                found = BasicVariableTable.Walk(_memory, BasicSysVars.VariableAreaStart,
-                    MemUtils.WordAt(_memory, BasicSysVars.CreationWatermark));
+                found = BasicVariableTable.Collect(_memory);
 
-            var byName = new Dictionary<string, BasicVariableInfo>();
-            foreach (var info in found)
-                if (!byName.ContainsKey(info.DisplayName))
-                    byName.Add(info.DisplayName, info);
+            //Fold each array's consecutive element rows into one group, keeping walk
+            //order; scalars stand alone.
+            var ordered = new List<object>();
+            var rowsByName = new Dictionary<string, object>();
+            for (var i = 0; i < found.Count; )
+            {
+                var info = found[i];
+                if (info.Subscript.Length == 0)
+                {
+                    ordered.Add(info);
+                    if (!rowsByName.ContainsKey(info.DisplayName))
+                        rowsByName.Add(info.DisplayName, info);
+                    i++;
+                    continue;
+                }
 
-            var keep = lvVariables.SelectedItems.Count > 0 ? lvVariables.SelectedItems[0].SubItems[0].Text : null;
+                var group = new ArrayGroup { Name = info.Name };
+                while (i < found.Count && found[i].Name == info.Name && found[i].Subscript.Length != 0)
+                    group.Elements.Add(found[i++]);
+                ordered.Add(group);
+                if (!rowsByName.ContainsKey(group.Name))
+                    rowsByName.Add(group.Name, null); //a pinned array resolves to its group
+            }
+
+            var keep = RowName(lvVariables.SelectedItems.Count > 0 ? lvVariables.SelectedItems[0] : null);
 
             lvVariables.BeginUpdate();
             try
             {
                 lvVariables.Items.Clear();
                 foreach (var pin in _pinned)
-                {
-                    BasicVariableInfo info;
-                    AddVariableRow(pin, byName.TryGetValue(pin, out info) ? info : null);
-                }
-                foreach (var info in found)
-                    if (!_pinned.Contains(info.DisplayName))
-                        AddVariableRow(info.DisplayName, info);
+                    AddVariableRowFor(pin, rowsByName.TryGetValue(pin, out object row) ? row : null);
+                foreach (var obj in ordered)
+                    AddVariableRowFor(obj is BasicVariableInfo ? ((BasicVariableInfo)obj).DisplayName : ((ArrayGroup)obj).Name, obj);
 
                 //Re-populating clears the selection; put it back on the same variable.
                 if (keep != null)
                 {
                     foreach (ListViewItem item in lvVariables.Items)
-                        if (item.SubItems[0].Text == keep)
+                        if (RowName(item) == keep)
                         {
                             item.Selected = true;
                             break;
@@ -383,6 +422,55 @@ namespace VzEmulator
             {
                 lvVariables.EndUpdate();
             }
+        }
+
+        //The name a row identifies a variable by, whatever its cell text: group rows and
+        //scalar rows answer from their tag, undefined pinned rows from their cell.
+        private static string RowName(ListViewItem item)
+        {
+            if (item == null)
+                return null;
+            var group = item.Tag as ArrayGroup;
+            if (group != null)
+                return group.Name;
+            var info = item.Tag as BasicVariableInfo;
+            return info != null ? info.DisplayName : item.SubItems[0].Text;
+        }
+
+        //A row is a collapsed-or-expanded array group, or a plain variable row.
+        private void AddVariableRowFor(string name, object row)
+        {
+            var group = row as ArrayGroup;
+            if (group != null)
+            {
+                var expanded = _expandedArrays.Contains(group.Name);
+                var item = new ListViewItem((expanded ? "- " : "+ ") + group.Name);
+                item.SubItems.Add(TypeName(group.Elements[0].Type));
+                item.SubItems.Add(SummarizeArray(group.Elements));
+                item.SubItems.Add("0x" + group.Elements[0].EntryAddress.ToString("X4"));
+                item.Tag = group; //double-click toggles the group
+                lvVariables.Items.Add(item);
+
+                if (expanded)
+                    foreach (var element in group.Elements)
+                        AddVariableRow("   " + element.DisplayName, element);
+                return;
+            }
+
+            AddVariableRow(name, row as BasicVariableInfo);
+        }
+
+        //The group row's value cell: the element count and, while it fits, the values.
+        private static string SummarizeArray(List<BasicVariableInfo> elements)
+        {
+            var parts = new List<string>();
+            for (var i = 0; i < elements.Count && parts.Count < 8; i++)
+                parts.Add(elements[i].Value);
+
+            var text = elements.Count + (elements.Count == 1 ? " element" : " elements");
+            if (parts.Count != 0)
+                text += ": " + string.Join(", ", parts.ToArray()) + (elements.Count > 8 ? ", ..." : "");
+            return text;
         }
 
         //info == null is a pinned variable that is not currently defined: greyed "n/a".
@@ -396,9 +484,148 @@ namespace VzEmulator
             item.SubItems.Add(type);
             item.SubItems.Add(value);
             item.SubItems.Add(address);
+            item.Tag = info; //the edit cell reads the info back from here
             if (info == null)
                 item.ForeColor = SystemColors.GrayText;
             lvVariables.Items.Add(item);
+        }
+
+        //The value editor is an overlay TextBox parented to the list view: shown over the
+        //Value cell of a double-clicked row while editing, hidden otherwise. Enter commits,
+        //Escape cancels, losing focus commits.
+        private void SetupValueEditor()
+        {
+            _valueEditor = new TextBox
+            {
+                Visible = false,
+                BorderStyle = BorderStyle.FixedSingle,
+                HideSelection = false,
+                TabStop = false
+            };
+            _valueEditor.Font = lvVariables.Font;
+            _valueEditor.KeyDown += ValueEditor_KeyDown;
+            _valueEditor.Leave += ValueEditor_Leave;
+            lvVariables.Controls.Add(_valueEditor);
+        }
+
+        private void lvVariables_DoubleClick(object sender, EventArgs e)
+        {
+            var hit = lvVariables.HitTest(lvVariables.PointToClient(Cursor.Position));
+            if (hit.Item == null || hit.SubItem == null)
+                return;
+
+            var group = hit.Item.Tag as ArrayGroup;
+            if (group != null)
+            {
+                //Collapse or expand the array's element rows.
+                if (!_expandedArrays.Remove(group.Name))
+                    _expandedArrays.Add(group.Name);
+                RefreshVariables();
+                return;
+            }
+
+            BeginValueEdit(hit.Item, hit.Item.SubItems.IndexOf(hit.SubItem));
+        }
+
+        //Whether the machine's BASIC is idle enough to write variables into: stopped in
+        //the debugger, or spinning at the READY prompt. At the prompt the CPU state is
+        //Running (the interpreter busy-waits on the keyboard), but no BASIC line is
+        //executing and nothing reads or writes the variable area until a command runs -
+        //the same window of safety the ROM itself relies on in immediate mode.
+        private bool CanEditVariable()
+        {
+            if (!_supported)
+                return false;
+            return !_controller.IsRunning || _controller.CurrentLine == BasicSysVars.CommandLevel;
+        }
+
+        //Open the overlay on the row's value cell.
+        private void BeginValueEdit(ListViewItem item, int subItemIndex)
+        {
+            if (subItemIndex != 2)
+                return; //value column only
+            var info = item.Tag as BasicVariableInfo;
+            if (info == null || !CanEditVariable())
+                return;
+
+            _editingItem = item;
+            _valueEditor.Text = info.Value;
+            //Overlay over the Value column: the row rect from the list view, shifted right
+            //by the columns before it (their widths are the user's, so read them live).
+            var row = lvVariables.GetItemRect(item.Index);
+            var left = row.Left;
+            for (var column = 0; column < 2; column++)
+                left += lvVariables.Columns[column].Width;
+            var cell = new Rectangle(left, row.Top, lvVariables.Columns[2].Width, row.Height);
+            _valueEditor.SetBounds(cell.Left, cell.Top, cell.Width, cell.Height);
+            _valueEditor.Visible = true;
+            _valueEditor.Focus();
+            _valueEditor.SelectAll();
+        }
+
+        private void ValueEditor_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true; //don't let the Enter reach the list view
+                CommitValueEdit();
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                _editingItem = null; //cancels: the Leave handler then has nothing to commit
+                _valueEditor.Visible = false;
+            }
+        }
+
+        private void ValueEditor_Leave(object sender, EventArgs e)
+        {
+            if (_editingItem != null)
+                CommitValueEdit();
+        }
+
+        private void CommitValueEdit()
+        {
+            var item = _editingItem;
+            var text = _valueEditor.Text;
+            _editingItem = null;
+            _valueEditor.Visible = false;
+
+            var info = item == null ? null : item.Tag as BasicVariableInfo;
+            if (info == null || !lvVariables.Items.Contains(item) || !CanEditVariable())
+                return; //the list was rebuilt or the machine is busy: discard
+
+            //ValueAddress, not Address: Address is the entry header (type, 00, name) for
+            //scalars; writing there would corrupt the entry.
+            bool applied;
+            switch (info.Type)
+            {
+                case 'I':
+                    int asInteger;
+                    applied = int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out asInteger)
+                        && asInteger >= short.MinValue && asInteger <= short.MaxValue
+                        && BasicVariableTable.TrySetInteger(_memory, info.ValueAddress, (short)asInteger);
+                    break;
+                case 'R':
+                    double asReal;
+                    applied = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out asReal)
+                        && BasicVariableTable.TrySetReal(_memory, info.ValueAddress, asReal);
+                    break;
+                case 'S':
+                    //The string's data may live in the tokenised program text (literal
+                    //assignment shares it), so the write refuses that range.
+                    var programStart = MemUtils.WordAt(_memory, VzConstants.StartBasicProgramPtr);
+                    var programEnd = MemUtils.WordAt(_memory, BasicSysVars.VariableAreaStart);
+                    applied = BasicVariableTable.TrySetString(_memory, info.ValueAddress, programStart, programEnd, text);
+                    break;
+                default:
+                    applied = false;
+                    break;
+            }
+
+            if (!applied)
+                lblStatus.Text = "Could not set " + info.DisplayName + " to that value.";
+            RefreshVariables();
         }
 
         private static string TypeName(char type)
@@ -432,11 +659,13 @@ namespace VzEmulator
         private void btnPin_Click(object sender, EventArgs e) { PinSelected(); }
         private void miPin_Click(object sender, EventArgs e) { PinSelected(); }
 
+        //RowName, not the cell text: group rows carry a "+ "/"- " glyph that must not
+        //end up in the saved watch list.
         private void PinSelected()
         {
             if (lvVariables.SelectedItems.Count == 0)
                 return;
-            var name = lvVariables.SelectedItems[0].SubItems[0].Text;
+            var name = RowName(lvVariables.SelectedItems[0]);
             if (_pinned.Contains(name))
                 return;
             _pinned.Add(name);
@@ -451,7 +680,7 @@ namespace VzEmulator
         {
             if (lvVariables.SelectedItems.Count == 0)
                 return;
-            var name = lvVariables.SelectedItems[0].SubItems[0].Text;
+            var name = RowName(lvVariables.SelectedItems[0]);
             if (!_pinned.Remove(name))
                 return;
             SavePins();
@@ -461,7 +690,7 @@ namespace VzEmulator
         private void lvVariables_SelectedIndexChanged(object sender, EventArgs e)
         {
             var hasSelection = lvVariables.SelectedItems.Count > 0;
-            var name = hasSelection ? lvVariables.SelectedItems[0].SubItems[0].Text : null;
+            var name = hasSelection ? RowName(lvVariables.SelectedItems[0]) : null;
             miPin.Enabled = hasSelection && !_pinned.Contains(name);
             miUnpin.Enabled = hasSelection && _pinned.Contains(name);
         }

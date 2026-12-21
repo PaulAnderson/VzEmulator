@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 
 namespace VzDisasm
 {
@@ -31,7 +31,6 @@ namespace VzDisasm
         private readonly string model;
         private readonly string apiKey;
         private readonly HttpClient http = new HttpClient();
-        private readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
 
         private AiAnnotator(string url, string model, string apiKey)
         {
@@ -123,7 +122,7 @@ namespace VzDisasm
                     } },
             };
 
-            var content = new StringContent(serializer.Serialize(request), Encoding.UTF8, "application/json");
+            var content = new StringContent(JsonSerializer.Serialize(request), Encoding.UTF8, "application/json");
             content.Headers.Add("Authorization", "Bearer " + apiKey);
 
             var response = http.PostAsync(url + "/chat/completions", content).Result;
@@ -141,17 +140,25 @@ namespace VzDisasm
             for (var i = 0; i < rowCount; i++)
                 result.Add(null);
 
-            var json = serializer.Deserialize<Dictionary<string, object>>(body);
-            object choices;
-            if (json == null || !json.TryGetValue("choices", out choices) || !(choices is List<object>)
-                || ((List<object>)choices).Count == 0)
-                throw new InvalidDataException("no choices in reply: " + Truncate(body));
+            string text;
+            using (var document = JsonDocument.Parse(body))
+            {
+                JsonElement choices;
+                if (!document.RootElement.TryGetProperty("choices", out choices)
+                    || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                    throw new InvalidDataException("no choices in reply: " + Truncate(body));
 
-            var choice = (Dictionary<string, object>)((List<object>)choices)[0];
-            var message = (Dictionary<string, object>)choice["message"];
-            var text = (string)message["content"];
-            if (text == null)
-                throw new InvalidDataException("empty reply content");
+                var choice = choices[0];
+                JsonElement message;
+                if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("message", out message))
+                    throw new InvalidDataException("no choices in reply: " + Truncate(body));
+
+                JsonElement content;
+                if (message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out content)
+                    || content.ValueKind != JsonValueKind.String)
+                    throw new InvalidDataException("empty reply content");
+                text = content.GetString();
+            }
 
             var linePattern = new Regex(@"^\s*(\d+)[:.)]?\s+(.*)$");
             foreach (var raw in text.Split('\n'))

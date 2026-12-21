@@ -436,7 +436,7 @@ namespace VzDisasm
             var gm0 = (flags & ScreenConstants.ExtendedGraphicsModeFlags.GM0) != 0;
             var gm1 = (flags & ScreenConstants.ExtendedGraphicsModeFlags.GM1) != 0;
             var gm2 = (flags & ScreenConstants.ExtendedGraphicsModeFlags.GM2) != 0;
-            var mode = VideoModes.FromGmBits(gm0, gm1, gm2);
+            var mode = ModeGeometryFor(gm0, gm1, gm2);
 
             var names = new List<string>();
             if (gm0) names.Add("GM0");
@@ -450,6 +450,37 @@ namespace VzDisasm
                 (byte)flags, names.Count == 0 ? "no GM/CSS bits" : string.Join("+", names.ToArray()),
                 mode.Name, mode.Width, mode.PixelRows,
                 graphics ? "GRAPHICS MODE" : "TEXT MODE (G_A_graphics clear)");
+        }
+
+        //The report only needs the mode's name and pixel geometry, so the GM truth table
+        //lives here rather than in a referenced package: index = gm2*4 + gm1*2 + gm0.
+        private struct ModeGeometry
+        {
+            public readonly string Name;
+            public readonly int Width;
+            public readonly int PixelRows;
+
+            public ModeGeometry(string name, int width, int pixelRows)
+            {
+                Name = name;
+                Width = width;
+                PixelRows = pixelRows;
+            }
+        }
+
+        private static ModeGeometry ModeGeometryFor(bool gm0, bool gm1, bool gm2)
+        {
+            switch ((gm2 ? 4 : 0) | (gm1 ? 2 : 0) | (gm0 ? 1 : 0))
+            {
+                case 0: return new ModeGeometry("CG1", 64, 64);    // Colour Graphics 1
+                case 1: return new ModeGeometry("RG1", 128, 64);   // Resolution Graphics 1
+                case 2: return new ModeGeometry("CG2", 128, 64);   // Colour Graphics 2
+                case 3: return new ModeGeometry("RG2", 128, 96);   // Resolution Graphics 2
+                case 4: return new ModeGeometry("CG3", 128, 96);   // Colour Graphics 3
+                case 5: return new ModeGeometry("RG3", 128, 192);  // Resolution Graphics 3
+                case 6: return new ModeGeometry("CG6", 128, 192);  // Colour Graphics 6
+                default: return new ModeGeometry("RG6", 256, 192); // Resolution Graphics 6
+            }
         }
 
         private static void ReportVram(byte[] vram)

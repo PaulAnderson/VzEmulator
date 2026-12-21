@@ -151,7 +151,7 @@ namespace VzEmulator.Peripherals
         {
             //Called when changes are made to the disk contents using the disk editor
             //Todo make more efficient by only finding the current sector
-            var sectors=FindSoftSectors(ignoreCheckSumErrors:true);
+            var sectors=FindSoftSectors(ignoreCheckSumErrors:true, quiet:true);
             var sector = sectors.Where(s => s.startIndex <= indexOfDataChange && s.startIndex+s.length >= indexOfDataChange).FirstOrDefault();
             if (sector.length > 0)
             {
@@ -382,7 +382,7 @@ namespace VzEmulator.Peripherals
                 //Check format, and let the image tell us its own geometry: how many tracks
                 //it reaches, how many sectors its fullest track holds, and how long a
                 //track is. A blank image has nothing to detect from and keeps the stock.
-                var sectors = FindSoftSectors().ToList();
+                var sectors = FindSoftSectors(quiet: true).ToList();
                 ApplyDetectedGeometry(sectors);
 
                 //The mounted image is the baseline the journal's "old" side reads from.
@@ -520,7 +520,7 @@ namespace VzEmulator.Peripherals
             //Rebuild the image from the sectors that have valid headers, save it - and
             //bring this disk's own contents along, so that per-sector persistence and
             //any later save do not quietly undo the reformat.
-            var rebuilt = new Disk(FindSoftSectors());
+            var rebuilt = new Disk(FindSoftSectors(quiet: true));
             rebuilt.SaveDiskImage(fileName);
 
             lock (fileLock)
