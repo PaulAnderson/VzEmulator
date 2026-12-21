@@ -6,13 +6,14 @@ using VzEmulator.Peripherals;
 namespace VzEmulator
 {
     //What the user decided after seeing the validator's findings: cancel the mount,
-    //mount the file as it is, or mount a rebuilt copy. The Repair choice exists only
-    //when a repair is possible, so it is carried beside DialogResult rather than in it.
+    //mount the file as it is, or mount a copy rebuilt in recovery mode from the
+    //sectors that still verify. The Recover choice exists only when a rebuild has
+    //something to carry, so it is carried beside DialogResult rather than in it.
     public enum DiskMountChoice
     {
         Cancel,
         Mount,
-        Repair,
+        Recover,
     }
 
     public partial class frmDiskValidation : Form
@@ -88,7 +89,7 @@ namespace VzEmulator
 
         private void btnRepair_Click(object sender, EventArgs e)
         {
-            Choice = DiskMountChoice.Repair;
+            Choice = DiskMountChoice.Recover;
             this.Close();
         }
 

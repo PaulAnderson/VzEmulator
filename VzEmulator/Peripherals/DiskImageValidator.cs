@@ -23,6 +23,13 @@ namespace VzEmulator.Peripherals
     //A .dsk is read as it stands; a .scp is parsed, decoded and read from what the
     //decode produces. Neither path touches the file: repair returns rebuilt bytes
     //the caller may mount in memory, and never writes over the original.
+    //
+    //Recovery mode is what repair does for a .dsk that is too damaged to mount as
+    //it stands: instead of trusting the geometry the records happen to sit in, it
+    //sweeps the whole file for records that verify, and rebuilds the sectors they
+    //name into a clean image - wherever they sit, in their slots or not - with
+    //every slot nothing survived in written as a formatted-but-empty sector. The
+    //report carries what was found so the user can choose before the rebuild.
     public enum DiskFindingSeverity
     {
         Informational,
@@ -50,6 +57,10 @@ namespace VzEmulator.Peripherals
         UnplaceableSector,
         //The image ends mid-track.
         TruncatedImage,
+        //The image ends exactly where its last complete sector record ends: only
+        //the formatter's trailing gap is missing. Nothing is lost - the mount pads
+        //the image out to its full size - so this is a note, not an error.
+        MissingTrailingGap,
         //A text-mode transfer left a CR before every LF (DiskImageImport's damage).
         CrDamageDetected,
         //17 to 24 sectors a track, or 41 to 43 tracks: wider than stock, but a real
@@ -73,6 +84,20 @@ namespace VzEmulator.Peripherals
         ScpSectorUnrecovered,
         //Positions between tracks holding data a .dsk has no slot for.
         ScpHalfStepData,
+        //What recovery mode can do: one row per track that still holds sectors a
+        //rebuild could carry. The totals are in the summary line; these rows name
+        //the sectors.
+        RecoverableSectors,
+    }
+
+    //One sector recovery mode could rebuild: what the sweep verified, and where
+    //it sits relative to its own slot.
+    public class RecoverableSector
+    {
+        public int TrackNo;
+        public int SectorNo;
+        public long Offset;      // offset of the record's FE sync byte
+        public bool InSlot;      // sits in one of its track's sector slots
     }
 
     public class DiskFinding
@@ -92,6 +117,9 @@ namespace VzEmulator.Peripherals
         public int SectorsPerTrack;
         public int TrackLength;
         public List<DiskFinding> Findings = new List<DiskFinding>();
+        //The sectors recovery mode could rebuild, deduped by track + sector.
+        //Filled only when the image is damaged - a clean image needs no recovery.
+        public List<RecoverableSector> RecoverableSectors = new List<RecoverableSector>();
         public string Summary;
         public bool RepairAvailable;
 
@@ -239,11 +267,89 @@ namespace VzEmulator.Peripherals
                 report.Findings.Add(Finding(DiskFindingKind.TruncatedImage, DiskFindingSeverity.Error, -1, -1, 0,
                     "the image is shorter than one track"));
             else if (stream.Length % trackLength != 0)
-                report.Findings.Add(Finding(DiskFindingKind.TruncatedImage, DiskFindingSeverity.Error, -1, -1, stream.Length,
-                    $"the image ends {stream.Length % trackLength} bytes into track {stream.Length / trackLength}"));
+            {
+                //A track is its slots plus the formatter's trailing gap, so an image
+                //ending inside that last gap holds every complete record the format
+                //allows: the writer that produced these images simply stopped after
+                //the final sector. Nothing is missing but filler, the mount pads the
+                //gap out, and the note says so instead of refusing the image.
+                int intoTrack = stream.Length % trackLength;
+                int trailingGap = trackLength - sectorsPerTrack * SlotLength;
+                if (trailingGap > 0 && trackLength - intoTrack <= trailingGap)
+                    report.Findings.Add(Finding(DiskFindingKind.MissingTrailingGap, DiskFindingSeverity.Informational, -1, -1, stream.Length,
+                        $"the image ends {trackLength - intoTrack} bytes short of a full track - only the formatter gap after the last sector record is missing; every sector is intact and the mount pads it to full size"));
+                else
+                    report.Findings.Add(Finding(DiskFindingKind.TruncatedImage, DiskFindingSeverity.Error, -1, -1, stream.Length,
+                        $"the image ends {intoTrack} bytes into track {stream.Length / trackLength}"));
+            }
 
-            report.RepairAvailable = crCount.HasValue || clean.Count > 0;
+            //Recovery mode: the sectors a rebuild could carry, however scattered.
+            //They are reported only when the image is damaged - a clean image
+            //mounts as it stands and needs no offer.
+            var recoverable = FindRecoverable(clean, sectorsPerTrack, trackLength);
+            if (report.Findings.Any(f => f.Severity >= DiskFindingSeverity.Warning))
+            {
+                report.RecoverableSectors = recoverable;
+                AddRecoveryFindings(report, recoverable);
+            }
+
+            report.RepairAvailable = crCount.HasValue || recoverable.Count > 0;
             report.Summary = BuildSummary(report, clean.Count);
+        }
+
+        //The recovery sweep's answer: the clean records, deduped by track + sector
+        //so a damaged duplicate cannot shadow a readable one (the first copy in
+        //file order claims the sector), filtered to what the format can hold.
+        //Placement is recorded, not enforced - a record outside any slot is
+        //recoverable, it just lands in its proper slot in the rebuild.
+        static List<RecoverableSector> FindRecoverable(List<SweepRecord> clean, int sectorsPerTrack, int trackLength)
+        {
+            var bySector = new Dictionary<int, RecoverableSector>();
+            foreach (var r in clean.OrderBy(r => r.Offset))
+            {
+                if (r.TrackNo > MaxTrackBytes || r.SectorNo > MaxSectorsPerTrack)
+                    continue;
+                int key = r.TrackNo * 256 + r.SectorNo;
+                if (bySector.ContainsKey(key))
+                    continue;
+                int band = r.Offset / trackLength;
+                bool inSlot = band == r.TrackNo &&
+                    SlotOfOffset(r.Offset - band * trackLength, sectorsPerTrack) >= 0;
+                bySector[key] = new RecoverableSector
+                {
+                    TrackNo = r.TrackNo,
+                    SectorNo = r.SectorNo,
+                    Offset = r.Offset,
+                    InSlot = inSlot,
+                };
+            }
+            return bySector.Values.ToList();
+        }
+
+        //The recovery verdict in the findings list, so the dialog shows what the
+        //user can get out of the file: per track, the sector numbers a rebuild
+        //would carry, and how many of them sit outside their slots today. One
+        //warning when nothing verifies - the button still offers a rebuild only
+        //when something does, so the note says why it is empty.
+        //Called only when the image is damaged - the caller gates on it.
+        static void AddRecoveryFindings(DiskValidationReport report, List<RecoverableSector> recoverable)
+        {
+            if (recoverable.Count == 0)
+            {
+                report.Findings.Add(Finding(DiskFindingKind.RecoverableSectors, DiskFindingSeverity.Warning, -1, -1, 0,
+                    "recovery mode found no sector that verifies cleanly, so a rebuild would hold nothing"));
+                return;
+            }
+
+            foreach (var track in recoverable.GroupBy(r => r.TrackNo).OrderBy(g => g.Key))
+            {
+                var sectors = track.OrderBy(r => r.SectorNo).ToList();
+                int outside = sectors.Count(r => !r.InSlot);
+                report.Findings.Add(Finding(DiskFindingKind.RecoverableSectors, DiskFindingSeverity.Informational, track.Key, -1, 0,
+                    $"recovery mode can rebuild track {track.Key} from {sectors.Count} verified " +
+                    $"sectors: {string.Join(", ", sectors.Select(r => r.SectorNo.ToString()))}" +
+                    (outside > 0 ? $" - {outside} sit outside their slots today" : "")));
+            }
         }
 
         //One pass collecting every FE E7 18 C3 marker, the way FindSoftSectors reads
@@ -255,7 +361,12 @@ namespace VzEmulator.Peripherals
         {
             var records = new List<SweepRecord>();
             int at = 0;
-            while (at + 159 <= image.Length - 1)
+            //A record needs seven header bytes to be read at all; every deeper read
+            //is guarded where it happens. Stopping a record short of the last slots
+            //would lose it to recovery - and an image missing only the formatter's
+            //trailing bytes holds a complete final record - so the scan reaches the
+            //last header in the file.
+            while (at + 7 <= image.Length)
             {
                 if (image[at] != 0xFE || image[at + 1] != 0xE7 || image[at + 2] != 0x18 || image[at + 3] != 0xC3)
                 {
@@ -347,7 +458,16 @@ namespace VzEmulator.Peripherals
                 trackLength = sectorsPerTrack * SlotLength + 16;
 
             if (tracks * trackLength > imageLength)
-                tracks = imageLength / trackLength;
+            {
+                //A track is its slots plus the formatter's trailing gap, so an
+                //image ending inside that last gap still holds a whole final band
+                //of records: keep the full track count and let the truncation note
+                //explain the missing filler. A shorter shortfall really does end
+                //mid-record, and the band there is clamped away as always.
+                int trailingGap = trackLength - sectorsPerTrack * SlotLength;
+                bool endsInGap = trailingGap > 0 && trackLength - imageLength % trackLength <= trailingGap;
+                tracks = endsInGap ? tracks : imageLength / trackLength;
+            }
         }
 
         static void ClassifyDsk(List<SweepRecord> records, int tracks, int sectorsPerTrack, int trackLength,
@@ -727,36 +847,76 @@ namespace VzEmulator.Peripherals
                 if (repacked != null)
                     return repacked;
             }
+            return RebuildRecoveryImage(fileContents);
+        }
 
-            var clean = Sweep(fileContents).Where(r => r.Clean).ToList();
+        //The recovery rebuild. Every record that parses and verifies cleanly goes
+        //into a clean image wherever it sits - in its slot, in a gap, on the wrong
+        //band - and the rebuilt geometry comes from the sector NUMBERS the records
+        //name, not the slots they happen to occupy or how many records survived
+        //per track: a rebuild that counted survivors would claim a track holds
+        //fifteen sectors the moment fifteen survived, and the sectors it found
+        //would drop out of the image it wrote. Every slot the geometry has but
+        //recovery does not fill is written as a formatted-but-empty sector: a
+        //zero-filled sector's checksum is zero, so it verifies, and a program that
+        //reads it sees an empty file rather than a hole the loader stumbles over.
+        static byte[] RebuildRecoveryImage(byte[] image)
+        {
+            var clean = Sweep(image).Where(r => r.Clean).ToList();
             if (clean.Count == 0)
                 return null;
-            var sectors = new List<Disk.Sector>();
-            foreach (var r in clean)
+
+            //A record outside the format's reach would rebuild into a geometry the
+            //disk cannot hold, so it is dropped rather than carried. First copy in
+            //file order claims a (track, sector); later duplicates are shadowed.
+            var keep = clean
+                .Where(r => r.TrackNo <= MaxTrackBytes && r.SectorNo <= MaxSectorsPerTrack)
+                .OrderBy(r => r.Offset)
+                .ToList();
+            var claimed = new Dictionary<int, SweepRecord>();
+            foreach (var r in keep)
             {
-                //A record outside the format's reach would rebuild into a geometry
-                //the disk cannot hold, so it is dropped rather than carried.
-                if (r.TrackNo > MaxTrackBytes || r.SectorNo > MaxSectorsPerTrack)
-                    continue;
-                //A sector's start is its GAP1, seven bytes before the header's FE - the
-                //same measure FindSoftSectors gives it, so the rebuild learns the right
-                //track length back.
-                int recordStart = Math.Max(0, r.Offset - 7);
-                sectors.Add(new Disk.Sector
-                {
-                    trackNo = r.TrackNo,
-                    sectorNo = r.SectorNo,
-                    startIndex = recordStart,
-                    dataStartIndex = r.DataAt,
-                    dataLength = 128,
-                    length = r.DataAt + 130 - recordStart,
-                    data = CopyOf(fileContents, r.DataAt, 128),
-                });
+                int key = r.TrackNo * 256 + r.SectorNo;
+                if (!claimed.ContainsKey(key))
+                    claimed[key] = r;
             }
-            if (sectors.Count == 0)
-                return null;
+
+            //The stock floor keeps a rebuild from claiming a disk narrower than
+            //standard even when recovery found little: a directory needs its
+            //sectors back where the system looks for them.
+            int sectorsPerTrack = Math.Max(DiskImageImport.SectorsPerTrack, claimed.Keys.Max(k => k & 0xFF) + 1);
+            int tracks = Math.Max(DiskImageImport.Tracks, keep.Max(r => r.TrackNo) + 1);
+            int trackLength = sectorsPerTrack * SlotLength + 16;
+            var stockOrder = Disk.KnownSectorOrder(sectorsPerTrack);
+
+            var sectors = new List<Disk.Sector>();
+            for (int trackNo = 0; trackNo < tracks; trackNo++)
+            {
+                for (int slot = 0; slot < sectorsPerTrack; slot++)
+                {
+                    int sectorNo = stockOrder[slot];
+                    int start = trackNo * trackLength + slot * SlotLength;
+                    SweepRecord record;
+                    byte[] data;
+                    if (claimed.TryGetValue(trackNo * 256 + sectorNo, out record))
+                        data = CopyOf(image, record.DataAt, 128);
+                    else
+                        data = new byte[128];
+                    sectors.Add(new Disk.Sector
+                    {
+                        trackNo = trackNo,
+                        sectorNo = sectorNo,
+                        startIndex = start,
+                        dataStartIndex = start + 24,
+                        dataLength = 128,
+                        length = SlotLength,   // the whole record
+                        data = data,
+                    });
+                }
+            }
+
             //The same principle as ReformatAndSaveDiskImage: rebuilding through Disk
-            //regenerates every checksum the surviving records describe.
+            //regenerates every checksum the rebuilt sectors describe.
             var rebuilt = new Disk(sectors);
             return rebuilt.GetContents(0, rebuilt.Length);
         }
@@ -830,11 +990,16 @@ namespace VzEmulator.Peripherals
                     notes++;
             }
             string geometry = report.Tracks + " tracks × " + report.SectorsPerTrack + " sectors";
+            //The recovery line rides on the damaged-image branch: what a rebuild
+            //would hold, next to what is wrong today.
+            string recovery = report.RecoverableSectors.Count > 0
+                ? ", recovery mode can rebuild " + report.RecoverableSectors.Count + " sectors"
+                : "";
             if (errors == 0 && warnings == 0)
                 return notes == 0
                     ? $"No problems found: {geometry}, {sectorsRead} sectors readable"
                     : $"No problems found ({notes} note" + (notes > 1 ? "s" : "") + $"): {geometry}";
-            return errors + " error" + (errors > 1 ? "s" : "") + ", " + warnings + " warning" + (warnings > 1 ? "s" : "") + ": " + geometry;
+            return errors + " error" + (errors > 1 ? "s" : "") + ", " + warnings + " warning" + (warnings > 1 ? "s" : "") + ": " + geometry + recovery;
         }
 
         static byte[] CopyOf(byte[] source, int at, int count)

@@ -157,6 +157,26 @@ namespace VzEmulator.Tests.Unit.Disk
 
         [Trait("Category", Categories.Unit)]
         [Fact]
+        public void LoadDiskImage_ShortByOnlyTheTrailingGap_KeepsEverySector()
+        {
+            //99,184 bytes: the stock image minus the 16 formatter bytes that trail
+            //track 39's last record. The mount pads the gap out, and the final
+            //record - which ends exactly at the file's end - still reads back.
+            var disk = new Disk();
+            disk.LoadDiskImage(DiskImageFactory.BuildSlotImage(40).Take(99184).ToArray());
+
+            Assert.Equal(99200, disk.Size);
+            Assert.Equal(640, disk.FindSoftSectors(quiet: true).Count());
+
+            //Track 39's last record is sector 5, in slot 15 of the standard order;
+            //its data begins 24 bytes into the record and runs to the file's end.
+            var lastSlot = 15 * DiskImageFactory.RecordSize;
+            var data = disk.GetContents(39 * DiskImageFactory.TrackLength + lastSlot + DiskImageFactory.DataAt, 128);
+            Assert.Equal(DiskImageFactory.Pattern(39 * 16 + 5), data);
+        }
+
+        [Trait("Category", Categories.Unit)]
+        [Fact]
         public void GetContents_ZeroFillsPastTheEnd_AndNegativeStartsReadFromZero()
         {
             var disk = new Disk();

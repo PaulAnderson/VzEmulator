@@ -466,8 +466,9 @@ namespace VzEmulator
 
             //Check the image before it mounts: geometry, headers, checksums, and whatever
             //the scan cannot place. When something is wrong the user sees the list and
-            //chooses - mount it anyway, mount a rebuilt copy, or stop - before the mount
-            //proceeds into the import and conversion dialogs.
+            //chooses - mount it anyway, recover the sectors that still verify into a
+            //clean rebuild, or stop - before the mount proceeds into the import and
+            //conversion dialogs.
             if (EmulatorSettings.ValidateDisksOnMount)
             {
                 var report = DiskImageValidator.Validate(fileContents, fileName);
@@ -476,7 +477,7 @@ namespace VzEmulator
                     var answer = ConfirmMount(report, fileName);
                     if (answer == DiskMountChoice.Cancel)
                         return null;
-                    if (answer == DiskMountChoice.Repair)
+                    if (answer == DiskMountChoice.Recover)
                     {
                         var repaired = DiskImageValidator.Repair(fileContents, fileName);
                         if (repaired != null)
@@ -485,10 +486,13 @@ namespace VzEmulator
                             //the file it came from no longer describes what is mounted.
                             _machine.UseFluxDrives(false);
                             _machine.Drive.LoadDiskImage(repaired, fileName, driveNo - 1);
-                            return $"Repaired {Path.GetFileName(fileName)} and mounted the rebuilt copy in drive {driveNo} in memory only - save it as a standard .dsk to persist changes.";
+                            var recovered = report.RecoverableSectors.Count;
+                            return recovered > 0
+                                ? $"Recovery mode rebuilt {recovered} verified sectors into a clean disk image and mounted it in drive {driveNo} in memory only - save it as a standard .dsk to persist changes."
+                                : $"Repaired {Path.GetFileName(fileName)} and mounted the rebuilt copy in drive {driveNo} in memory only - save it as a standard .dsk to persist changes.";
                         }
-                        MessageBox.Show("The image could not be repaired - not one sector verified cleanly. It will be mounted as it stands.",
-                            "Repair failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show("Recovery mode could not find a single sector that verifies cleanly. It will be mounted as it stands.",
+                            "Recovery failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
             }

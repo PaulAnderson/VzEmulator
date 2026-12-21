@@ -72,7 +72,7 @@ namespace VzEmulator
             this.btnRepair.Name = "btnRepair";
             this.btnRepair.Size = new System.Drawing.Size(130, 26);
             this.btnRepair.TabIndex = 0;
-            this.btnRepair.Text = "Repair and mount";
+            this.btnRepair.Text = "Recover and mount";
             this.btnRepair.UseVisualStyleBackColor = true;
             this.btnRepair.Click += new System.EventHandler(this.btnRepair_Click);
             //
