@@ -177,13 +177,16 @@ namespace VzEmulator
             bool overflow = false;
             for (int i = numberStart; i < at; i++)
             {
-                //63999 is the machine's own ceiling on a line number.
+                //BasicListingModel.MaxLineNumber is the machine's own ceiling on a line
+                //number, and the BASIC window's gutter reads the same constant so the two
+                //cannot disagree about which lines are numbered at all.
                 unchecked { lineNumber = lineNumber * 10 + (text[i] - '0'); }
-                if (lineNumber > 63999) overflow = true;
+                if (lineNumber > Debug.BasicListingModel.MaxLineNumber) overflow = true;
             }
             if (overflow)
             {
-                errors.Add(string.Format("Line {0}: line number above 63999 - skipped: {1}", lineIndex, Trim(text)));
+                errors.Add(string.Format("Line {0}: line number above {1} - skipped: {2}",
+                    lineIndex, Debug.BasicListingModel.MaxLineNumber, Trim(text)));
                 return null;
             }
             if (at < text.Length && text[at] == ' ')

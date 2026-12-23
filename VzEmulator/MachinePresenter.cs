@@ -18,8 +18,8 @@ namespace VzEmulator
     {
         private RomSlots roms;
         private bool dosRomPresent = true;
-        //The BASIC debugger window, at most one at a time, with the controller it owns.
-        private frmBasicDebugger _basicDebugger;
+        //The BASIC window, at most one at a time, with the breakpoint controller it owns.
+        private frmBasic _basicWindow;
         private BasicDebuggerController _basicDebuggerController;
         //Per-socket write gates: false keeps a populated socket read-only like masked ROM,
         //true lets the cpu write its development edits straight into the ROM area.
@@ -1142,33 +1142,28 @@ namespace VzEmulator
             frm.Show();
         }
 
-        internal void ShowBasicEditor()
+        //The one BASIC window: edit and view the program, set breakpoints, watch variables.
+        //At most one at a time - a second menu pick brings the existing one to the front
+        //instead of hooking a second controller to the CPU. The controller's resume hook is
+        //StartCpuTask because the adapter's own Continue blocks its caller; it is disposed
+        //when the window closes.
+        internal void ShowBasic()
         {
-            var frm = new frmBasicEditor(this);
-            frm.Show();
-        }
-
-        //The BASIC source-level debugger window, at most one at a time - a second menu pick
-        //brings the existing one to the front instead of hooking a second controller to the
-        //CPU. The controller's resume hook is StartCpuTask because the adapter's own
-        //Continue blocks its caller; it is disposed when the window closes.
-        internal void ShowBasicDebugger()
-        {
-            if (_basicDebugger != null && !_basicDebugger.IsDisposed)
+            if (_basicWindow != null && !_basicWindow.IsDisposed)
             {
-                _basicDebugger.BringToFront();
+                _basicWindow.BringToFront();
                 return;
             }
 
             _basicDebuggerController = new BasicDebuggerController(_machine.Cpu, _machine.Cpu.Memory, _machine.StartCpuTask);
-            _basicDebugger = new frmBasicDebugger(this, _basicDebuggerController, _machine.Cpu.Memory);
-            _basicDebugger.FormClosed += delegate
+            _basicWindow = new frmBasic(this, _basicDebuggerController, _machine.Cpu.Memory);
+            _basicWindow.FormClosed += delegate
             {
                 _basicDebuggerController.Dispose();
                 _basicDebuggerController = null;
-                _basicDebugger = null;
+                _basicWindow = null;
             };
-            _basicDebugger.Show();
+            _basicWindow.Show();
         }
 
         //The address a BASIC program would load at: where one is already sitting, or the
@@ -1249,6 +1244,29 @@ namespace VzEmulator
                 text.Append(line.LineNumber).Append(' ').Append(line.Body);
             }
             return text.ToString();
+        }
+
+        //Whether the BASIC program in memory changed, without paying for ReadBasicProgramText
+        //(a keyword table and a detokenisation) every time the debugger polls. Start and End
+        //catch the program moving; the hash catches it changing in place, which is the case
+        //the old start-word-only check missed - Tokenise & Load always writes at the same
+        //address, so retokenising the same program left that word alone.
+        internal BasicProgramSnapshot ReadBasicProgramSnapshot()
+        {
+            var start = _machine.Memory.GetWordAtAddress(VzConstants.StartBasicProgramPtr);
+            var end = _machine.Memory.GetWordAtAddress(VzConstants.EndBasicProgramPtr);
+            if (start == 0 || end <= start)
+                return BasicProgramSnapshot.Empty;
+
+            //The same inclusive length ReadBasicProgramLines uses, so the two agree on when
+            //there is a program.
+            var bytes = _machine.Cpu.Memory.GetContents(start, end - start + 1);
+            return new BasicProgramSnapshot
+            {
+                Start = start,
+                End = end,
+                Hash = BasicProgramFingerprint.Of(bytes)
+            };
         }
 
         //Assembles through the engine the settings pick. sjasmplus is primary; when it

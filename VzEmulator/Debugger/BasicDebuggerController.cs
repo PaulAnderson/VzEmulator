@@ -4,9 +4,25 @@ using System.Threading;
 
 namespace VzEmulator.Debug
 {
+    //The breakpoint store, as the gutter and the toolbar see it. BasicDebuggerController is
+    //the production implementation; the seam exists so the gutter's click-to-toggle path can
+    //be reasoned about without a CPU, and so a window test is not coupled to it.
+    public interface IBreakpointSet
+    {
+        void SetBreakpoint(int lineNumber, bool on);
+        void ClearBreakpoints();
+        bool HasBreakpoint(int lineNumber);
+        int BreakpointCount { get; }
+
+        //Every line number currently armed, including ones the text no longer carries. The
+        //window uses this to say how many breakpoints are orphaned rather than leaving them
+        //invisible in the count.
+        IEnumerable<int> Numbers { get; }
+    }
+
     //The single authority on BASIC debug state for one machine: which line numbers carry a
-    //breakpoint, whether a step is pending, and the machine's own stop/resume. Owned by the
-    //presenter, disposed with the debugger window.
+    //breakpoint, whether a stop on the next line is pending, and the machine's own
+    //stop/resume. Owned by the presenter, disposed with the debugger window.
     //
     //The hook is Cpu.BeforeInstructionExecution, subscribed only while attached, so there is
     //no cost when the window is closed. Per instruction the handler does one word read and
@@ -15,14 +31,14 @@ namespace VzEmulator.Debug
     //
     //Threading: the handler runs on the CPU thread and touches only volatile fields plus the
     //breakpoint set under its lock. UI-thread code writes through the public methods.
-    public sealed class BasicDebuggerController : IDisposable
+    public sealed class BasicDebuggerController : IDisposable, IBreakpointSet
     {
         private readonly ICpu _cpu;
         private readonly IIndexer _memory;
         private readonly Action _resume;
         private readonly SynchronizationContext _context;
 
-        //Set by StepLine, cleared by Continue/Run. Read on the CPU thread.
+        //Set by StepLine and PauseAtNextLine, cleared by Continue/Run. Read on the CPU thread.
         private volatile bool _stopOnNewLine;
 
         //The line number last seen; edge-triggering compares against it. Updated on every
@@ -134,6 +150,19 @@ namespace VzEmulator.Debug
             _resume();
         }
 
+        //Arm a stop at the start of the next line the interpreter enters, and leave the
+        //machine running so it gets there. This is the pause button's stop when a BASIC line
+        //is executing: parking at an arbitrary instruction instead would be just as safe to
+        //read, but the boundary is the one point where the interpreter's state is coherent
+        //by construction, and the line number the handler is watching is the one about to run.
+        //
+        //The caller decides when to give up on the boundary arriving - a program that loops
+        //inside one line never changes the line number, so the edge this waits on never fires.
+        public void PauseAtNextLine()
+        {
+            _stopOnNewLine = true;
+        }
+
         public void SetBreakpoint(int lineNumber, bool on)
         {
             lock (_breakpointLock)
@@ -162,6 +191,21 @@ namespace VzEmulator.Debug
         public int BreakpointCount
         {
             get { lock (_breakpointLock) return _breakpoints.Count; }
+        }
+
+        //A snapshot under the lock, so a window reading it never walks a set another thread
+        //is mutating. Copying a few dozen ints beats sharing the HashSet for safety.
+        public IEnumerable<int> Numbers
+        {
+            get
+            {
+                lock (_breakpointLock)
+                {
+                    var copy = new int[_breakpoints.Count];
+                    _breakpoints.CopyTo(copy, 0);
+                    return copy;
+                }
+            }
         }
 
         public void Dispose()

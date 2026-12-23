@@ -93,8 +93,7 @@
             this.showRegistersToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showMemoryToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.showAssemblerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.showBasicEditorToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
-            this.showBasicDebuggerToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.showBasicToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.editDiskToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive1ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.inDrive2ToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -718,8 +717,7 @@
             this.showRegistersToolStripMenuItem,
             this.showMemoryToolStripMenuItem,
             this.showAssemblerToolStripMenuItem,
-            this.showBasicEditorToolStripMenuItem,
-            this.showBasicDebuggerToolStripMenuItem,
+            this.showBasicToolStripMenuItem,
             this.editDiskToolStripMenuItem,
             this.diskLayoutToolStripMenuItem});
             this.debugToolStripMenuItem.Name = "debugToolStripMenuItem";
@@ -747,19 +745,12 @@
             this.showAssemblerToolStripMenuItem.Text = "Assembler...";
             this.showAssemblerToolStripMenuItem.Click += new System.EventHandler(this.showAssemblerToolStripMenuItem_Click);
             //
-            // showBasicEditorToolStripMenuItem
+            // showBasicToolStripMenuItem
             //
-            this.showBasicEditorToolStripMenuItem.Name = "showBasicEditorToolStripMenuItem";
-            this.showBasicEditorToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
-            this.showBasicEditorToolStripMenuItem.Text = "BASIC Editor...";
-            this.showBasicEditorToolStripMenuItem.Click += new System.EventHandler(this.showBasicEditorToolStripMenuItem_Click);
-            //
-            // showBasicDebuggerToolStripMenuItem
-            //
-            this.showBasicDebuggerToolStripMenuItem.Name = "showBasicDebuggerToolStripMenuItem";
-            this.showBasicDebuggerToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
-            this.showBasicDebuggerToolStripMenuItem.Text = "BASIC Debugger...";
-            this.showBasicDebuggerToolStripMenuItem.Click += new System.EventHandler(this.showBasicDebuggerToolStripMenuItem_Click);
+            this.showBasicToolStripMenuItem.Name = "showBasicToolStripMenuItem";
+            this.showBasicToolStripMenuItem.Size = new System.Drawing.Size(270, 34);
+            this.showBasicToolStripMenuItem.Text = "BASIC...";
+            this.showBasicToolStripMenuItem.Click += new System.EventHandler(this.showBasicToolStripMenuItem_Click);
             //
             // editDiskToolStripMenuItem
             // 
@@ -1228,8 +1219,7 @@
         private System.Windows.Forms.ToolStripMenuItem showRegistersToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showMemoryToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showAssemblerToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem showBasicEditorToolStripMenuItem;
-        private System.Windows.Forms.ToolStripMenuItem showBasicDebuggerToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem showBasicToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showFontToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem traceToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem showExecutionProfileToolStripMenuItem;

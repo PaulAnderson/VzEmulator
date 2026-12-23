@@ -969,13 +969,9 @@ namespace VzEmulator
                 Toast(ex.Message);
             }
         }
-        private void showBasicEditorToolStripMenuItem_Click(object sender, EventArgs e)
+        private void showBasicToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            Presenter.ShowBasicEditor();
-        }
-        private void showBasicDebuggerToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            Presenter.ShowBasicDebugger();
+            Presenter.ShowBasic();
         }
         private void saveBasicProgramToolStripMenuItem_Click(object sender, EventArgs e)
         {
