@@ -43,6 +43,16 @@ namespace VzEmulator
         private bool _clearing;
         private int _clearingCount;
 
+        //A clear-screen (vz_cls, the kernel's CLS) fills all 512 cells with
+        //spaces in one sequential run. The scroll heuristic below must not treat
+        //the wrap to address 0 that follows such a fill as a screen redraw -
+        //that wrap is new output on a screen that was just cleared.
+        //Starts true: file-loading VRAM writes go through IMemoryAccessor and
+        //never reach this monitor, so the first writes it sees are real output.
+        private int _spaceRun;
+        private int _spaceRunAddress = -1;
+        private bool _screenHasText = true;
+
         public long TextCharsCaptured { get; private set; }
         public long GraphicsWritesSuppressed { get; private set; }
 
@@ -119,6 +129,21 @@ namespace VzEmulator
             if ((c & 0x60) == 0x60) c -= 0x40; //character set conversion
             if ((c & 0x1F) == c) c += 0x40;    //character set conversion
 
+            //Track sequential spaces (a run of 512 means a clear-screen fill).
+            //The heuristic must judge the screen as it was *before* the character
+            //now being processed: the first character printed after a clear is
+            //itself what turns the screen back into text.
+            bool screenHadText = _screenHasText;
+            if (c == 0x20 && (address == _spaceRunAddress + 1 || (_spaceRunAddress < 0 && address == 0)))
+                _spaceRun++;
+            else
+                _spaceRun = 0;
+            _spaceRunAddress = address;
+            if (_spaceRun >= 512)
+                _screenHasText = false;
+            else if (c != 0x20)
+                _screenHasText = true;
+
             //Output-order heuristics, ported from the GUI screen-log window.
             if (address == _lastAddress && c == _lastValue) return;
             if (address == _lastAddress + 1 && c == 0x20) return; //ignore space after cursor movement
@@ -135,7 +160,7 @@ namespace VzEmulator
             }
             if (address != 480 && address % 32 == 0 && _lastAddress % 32 > 0 && address < _lastAddress && _lastAddress - address < 32)
                 return; //ignore character on first column of line; cursor moves there before going down a line
-            if (_lastAddress >= 32 * 15 && address == 0) //moved from last row to first position: likely a scroll
+            if (_lastAddress >= 32 * 15 && address == 0 && screenHadText) //moved from last row to first position with text on screen: likely a scroll redraw; a wrap straight after a clear-screen fill is new output, not a redraw
             {
                 _clearing = true;
             }

@@ -33,6 +33,14 @@ namespace VzEmulator
         byte LastValue;
         bool clearing;
         int clearingCount = 0;
+
+        //A clear-screen (vz_cls, the kernel's CLS) fills all 512 cells with
+        //spaces in one sequential run; the scroll heuristic below must not treat
+        //the wrap to address 0 that follows such a fill as a screen redraw.
+        int spaceRun;
+        int spaceRunAddress = -1;
+        bool screenHasText = true; //file loads never reach this monitor, so real output comes first
+
         private void ScreenOutput_MemoryChanged(object sender, AddressChangedEventArgs e)
         {
             if (this.IsDisposed) return;
@@ -45,6 +53,21 @@ namespace VzEmulator
                 if ((c & 0x60) == 0x60) c -= 0x40; //character set conversion
                 if ((c & 0x1F) == c) c += 0x040; //character set conversion
 
+                //Track sequential spaces (a run of 512 means a clear-screen fill).
+                //The heuristic must judge the screen as it was *before* the
+                //character now being processed: the first character printed after
+                //a clear is itself what turns the screen back into text.
+                bool screenHadText = screenHasText;
+                if (c == 0x20 && (address == spaceRunAddress + 1 || (spaceRunAddress < 0 && address == 0)))
+                    spaceRun++;
+                else
+                    spaceRun = 0;
+                spaceRunAddress = address;
+                if (spaceRun >= 512)
+                    screenHasText = false;
+                else if (c != 0x20)
+                    screenHasText = true;
+
                 if (address == LastAddress && c == LastValue) return;
                 if (address == LastAddress + 1 && c == 0x20) return; //ignore space after cursor movement
 
@@ -54,9 +77,9 @@ namespace VzEmulator
                         textBox1.Text += Environment.NewLine;
                 }
                 if (address!= 480 && address % 32 == 0 && LastAddress % 32 > 0 && address < LastAddress && LastAddress-address<32) return; //ignore character on first column of line. cursor moves there before going down a line
-                if (LastAddress >= 32 * 15 && address == 0) // moved from last row of screen to first position. Likely a scroll and screen refresh. Ignore all further updates until the last line again. TODO special case for clear screen
+                if (LastAddress >= 32 * 15 && address == 0 && screenHadText) // moved from last row of screen to first position with text on screen. Likely a scroll and screen refresh. Ignore all further updates until the last line again. A wrap straight after a clear-screen fill is new output, not a redraw.
                 {
-                    clearing = true;   
+                    clearing = true;
                 }
                 if (clearing)
                 {
