@@ -53,9 +53,6 @@
     <Content Include="Roms\VZ300.ROM">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
-    <Content Include="Roms\VZ300_PaulDos.rom">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <!-- Was a None item with CopyToOutputDirectory=Always, which never
          copied; the app loads VZDOS.ROM from the output directory at runtime. -->
     <Content Include="Roms\VZDOS.ROM">
