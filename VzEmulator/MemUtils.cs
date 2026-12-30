@@ -126,18 +126,6 @@ namespace VzEmulator
             }
         }
 
-        public static ushort StringToByte(String str)
-        {
-            if (str.ToLower().StartsWith("0x"))
-            {
-                str = str.Substring(2);
-                return ushort.Parse(str, System.Globalization.NumberStyles.HexNumber);
-            }
-            else
-            {
-                return ushort.Parse(str, System.Globalization.NumberStyles.AllowTrailingWhite | System.Globalization.NumberStyles.AllowLeadingWhite);
-            }
-        }
         public static ushort StringToUShort(String str)
         {
             if (str.ToLower().StartsWith("0x") ) {

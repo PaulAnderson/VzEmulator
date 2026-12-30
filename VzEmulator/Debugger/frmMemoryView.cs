@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using VzEmulator.Debug;
@@ -15,21 +16,26 @@ namespace VzEmulator
         const int RowLength = 8;
         const int Lines = 16;
 
-        //Where the hex bytes of a row start and where the glyph column does. The byte mode's
-        //layout, kept exactly as it was; the code mode does not use either.
         const int HexColumn = 6;
         const int CharColumn = 32;
 
-        //The code mode's layout: address, the bytes that made it, then the instruction. Four bytes
-        //is the longest instruction there is and "DD CB 06 03" is eleven characters, so sixteen is
-        //where the text has to start for no row to run into the next.
         const int BytesColumn = 5;
         const int TextColumn = 17;
 
         CharacterScreen _screen;
+
         HashSet<int> SearchResults = new HashSet<int>();
 
+        HashSet<int> _searchHits = new HashSet<int>();
+
+        List<int> _matchAddresses = new List<int>();
+
+        byte[] _activePattern = new byte[0];
+
+        int _matchCursor = -1;
+
         IMemoryAccessor EditingMemory;
+        public IMemoryAccessor EditingMemoryAccessor => EditingMemory;
 
         Timer RefreshTimer;
         Timer CursorTimer;
@@ -90,6 +96,7 @@ namespace VzEmulator
         //single remembered address.
         Stack<int> _jumpHistory = new Stack<int>();
         frmReferences _references;
+        frmSearchResults _searchResults;
 
         public frmMemoryView(IMemoryAccessor memory, string Title = null)
             : this(memory, 0, 0, Title, false)
@@ -145,6 +152,9 @@ namespace VzEmulator
 
             _painter = new FormsGraphicsPainter(pictureBox1, _screen.Cells, 5, _screen.Columns, _screen.Rows);
             _painter.UseFixedScale = true;
+            //Enter in the search box runs the search.
+            txtSearch.KeyDown += TxtSearch_KeyDown;
+
             //The screen's own marks are what the annotator highlights, so there is one set of
             //offsets rather than a second one the refresh has to keep in step with. The annotator
             //is kept because the code view marks a second kind of highlight into it - the row the
@@ -266,6 +276,7 @@ namespace VzEmulator
             var blockAddr = startAddr;
 
             _screen.ClearMarks();
+            _annotator.SearchHits.Clear();
 
             _annotator.PointerResults.Clear();
             _annotator.StringResults.Clear();
@@ -361,7 +372,16 @@ namespace VzEmulator
                 if (_printableFlags[windowStart + i])
                     _screen.Mark(line, CharColumn + i, 1, _annotator.StringResults);
 
-                if (SearchResults.Contains(blockAddr + i))
+                // Search hits take precedence over general search results/flux/etc.
+                // Check for search hits anywhere in this row. Mark the entire row if any byte is a hit.
+                bool isSearchHitRow = Enumerable.Range(0, RowLength).Any(j => _searchHits.Contains(blockAddr + j));
+                if (isSearchHitRow)
+                {
+                    // Mark the entire row in both hex and char columns
+                    _screen.Mark(line, HexColumn, RowLength * 5 );
+                    _screen.MarkCell(line, CharColumn);
+                }
+                else if (SearchResults.Contains(blockAddr + i))
                 {
                     _screen.Mark(line, HexColumn + (i / 2) * 5 + (i % 2) * 2, 2);
                     _screen.MarkCell(line, CharColumn + i);
@@ -384,6 +404,7 @@ namespace VzEmulator
         {
             _screen.Clear(useLightColour);
             _screen.ClearMarks();
+            _annotator.SearchHits.Clear();
 
             //The machine's row goes too, so it is cleared here with the rest rather than being
             //tracked across a window that has just moved.
@@ -495,14 +516,6 @@ namespace VzEmulator
             return last;
         }
 
-        //One decision about where the window goes, at most four times a second. The listing itself
-        //is redrawn ten times a second by the refresh timer; this is the only thing that moves it.
-        //
-        //The rate and the distance are deliberately separate, and that separation is the whole of
-        //the fix. A Z80 at full speed leaves sixteen rows in well under a millisecond, so a window
-        //that chased it every tick would move up to a hundred times a second by amounts too small
-        //to read - a blur, and a blur that is always behind. So the window either holds still, or
-        //makes a move big enough to follow.
         private void FollowMachine()
         {
             if (!_following || _cpu == null)
@@ -510,23 +523,11 @@ namespace VzEmulator
 
             var pc = _cpu.Registers.PC;
 
-            //The row is found from the machine rather than taken from the last refresh. They are
-            //usually the same answer, but the refresh and this tick are separate timers and the
-            //machine can have moved between them; a decision made from a row that is one refresh
-            //old is a decision about a window that is no longer on screen.
             var row = FindPcRow((int)pc);
 
             //Nothing to follow onto until there are rows on screen.
             if (row < 0)
             {
-                //The machine has left the listing altogether. Scrolling towards it would be a blur
-                //that arrives late, so put the window on top of it instead: one move, and the PC is
-                //on the first row with a screen of code below it.
-                //
-                //The listing's end is widened rather than the jump refused, for the reason a click
-                //on a label widens it: the machine runs wherever it likes, and a call out of the
-                //listed range into a library or the ROM is normal. A range the machine has walked
-                //out of is not an error, and reporting it four times a second would be.
                 if (pc > _codeEnd)
                     _codeEnd = pc;
 
@@ -536,19 +537,9 @@ namespace VzEmulator
 
             var margin = _screen.Rows / 4;
 
-            //Deep enough into the listing that the row is easy to keep track of. Leave it alone and
-            //let the highlight walk down it, which is what makes a running program readable at all.
             if (row >= margin && row < _screen.Rows - margin)
                 return;
 
-            //The machine is near the bottom. Pull it back to the middle before it runs off the end,
-            //so the next screenful is already on screen when it gets there.
-            //
-            //The rows already drawn are indexed rather than memory walked backwards over: a
-            //disassembly only goes forward, so there is no way to ask what instruction is eight
-            //before this one. Clamped at the first row, which is also what makes the top of a
-            //listing hold still rather than being a special case - there is nowhere to scroll back
-            //to, and the answer there is the same answer as the middle band.
             if (row >= _screen.Rows - margin)
             {
                 var centre = row - _screen.Rows / 2;
@@ -557,8 +548,6 @@ namespace VzEmulator
             }
         }
 
-        //Move the listing, and say so in the address box. Following writes it the way the main
-        //window's fields do rather than unconditionally, so it cannot eat a half-typed address.
         private void MoveListingTo(int address)
         {
             if (address == startAddr)
@@ -572,9 +561,6 @@ namespace VzEmulator
             txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
         }
 
-        //Following on or off. The box and the flag are kept in step by hand, because the user's
-        //scrolling turns following off and has to show that on the box without the box turning
-        //following back on again.
         private void SetFollowing(bool follow)
         {
             if (chkFollow != null && chkFollow.Checked != follow)
@@ -602,14 +588,10 @@ namespace VzEmulator
             if (FollowTimer == null)
                 return;
 
-            //Answer straight away rather than making the user wait out the interval, then let the
-            //timer keep the window with the machine from here on.
             FollowTimer.Start();
             FollowMachine();
         }
 
-        //Called from every seam where the user moves the listing themselves. The box un-ticks, and
-        //that un-ticking is the whole of the feedback: nothing resumes following except the box.
         private void StopFollowing()
         {
             if (!_following)
@@ -626,8 +608,6 @@ namespace VzEmulator
             SetFollowing(chkFollow.Checked);
         }
 
-        //The decoded layout on or off, from either the box or Ctrl+D. The box and the flag are
-        //kept in step by hand, guarded by the early-out, so neither path can bounce the other.
         private void SetDecodedMode(bool decoded)
         {
             if (_decodedMode == decoded)
@@ -639,9 +619,6 @@ namespace VzEmulator
 
             EmulatorSettings.MemoryViewDecodedMode = decoded;
 
-            //The box keeps focus after a click, and the form's key handling returns early while
-            //a control has focus. Hand the keys back so the arrows and the nibble editing keep
-            //working straight after ticking.
             this.ActiveControl = null;
         }
 
@@ -650,8 +627,6 @@ namespace VzEmulator
             SetDecodedMode(chkDecoded.Checked);
         }
 
-        //A listing moves by screens of bytes rather than by a cursor, because there is no cursor to
-        //move: the rows are instructions and not addresses.
         private void ScrollCode(Keys keyData)
         {
             switch (keyData)
@@ -672,8 +647,6 @@ namespace VzEmulator
                     return;
             }
 
-            //A key that moved the listing is the user's move, so following stops. Stated before the
-            //window moves, so a following tick cannot slip in between the two.
             StopFollowing();
 
             if (startAddr < 0) startAddr = 0;
@@ -696,31 +669,154 @@ namespace VzEmulator
                 return;
             }
 
-            //Everything is resolved when the text is formed rather than baked into the decode, so
-            //this is the whole of the work: the next render names the target everywhere.
             _labels.SetName(address, txtLabelName.Text);
         }
 
         private void btnSearch_Click(object sender, EventArgs e)
         {
-            bool addSearch = (SearchResults.Count == 0);
-            var searchTerm = MemUtils.StringToByte(txtSearch.Text);
-            if (addSearch)
-                for (var i=0;i< EditingMemory.Size;i++)
-                {
-                    if (EditingMemory[i] == searchTerm)
-                        SearchResults.Add(i);
-                }
-            else
-                for (var i = 0; i < EditingMemory.Size; i++)
-                {
-                    if (EditingMemory[i] != searchTerm && SearchResults.Contains(i))
-                        SearchResults.Remove(i);
-                }
+            RunSearch();
         }
+
+        private void RunSearch()
+        {
+            byte[] pattern;
+            string error;
+
+            if (!MemorySearch.TryParseTerm(txtSearch.Text, chkHex.Checked, out pattern, out error))
+            {
+                MessageBox.Show(this, error, "Search", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var matches = MemorySearch.FindMatches(EditingMemory, pattern);
+
+            _searchHits.Clear();
+            _matchAddresses.Clear();
+            foreach (var address in matches)
+            {
+                _matchAddresses.Add(address);
+                for (var offset = 0; offset < pattern.Length; offset++)
+                    _searchHits.Add(address + offset);
+            }
+
+            _activePattern = pattern;
+            _matchCursor = -1;
+
+            UpdateHitButtons();
+
+            if (_searchResults != null && !_searchResults.IsDisposed)
+                _searchResults.ShowHits(_matchAddresses, _activePattern);
+        }
+
+        private void TxtSearch_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                RunSearch();
+                e.Handled = true;
+            }
+        }
+
         private void btnClear_Click(object sender, EventArgs e)
         {
-            SearchResults.Clear();
+            _searchHits.Clear();
+            _matchAddresses.Clear();
+            _activePattern = new byte[0];
+            _matchCursor = -1;
+            UpdateHitButtons();
+
+            if (_searchResults != null && !_searchResults.IsDisposed)
+                _searchResults.Close();
+        }
+
+        private void UpdateHitButtons()
+        {
+            var hasHits = _matchAddresses.Count > 0;
+            btnNext.Enabled = hasHits;
+            btnPrev.Enabled = hasHits;
+        }
+
+        private void btnNext_Click(object sender, EventArgs e)
+        {
+            MoveToNextHit();
+        }
+
+        private void MoveToNextHit()
+        {
+            if (_matchAddresses.Count == 0)
+                return;
+
+            int target;
+            if (_matchCursor < 0)
+            {
+                var next = MemorySearch.FirstHitAtOrAfter(_matchAddresses, startAddr);
+                if (next < 0)
+                    next = _matchAddresses[0];    //Wrapped to the first hit
+                _matchCursor = _matchAddresses.IndexOf(next);
+                target = next;
+            }
+            else
+            {
+                _matchCursor = (_matchCursor + 1) % _matchAddresses.Count;
+                target = _matchAddresses[_matchCursor];
+            }
+
+            ShowHit(target);
+        }
+
+        private void btnPrev_Click(object sender, EventArgs e)
+        {
+            MoveToPrevHit();
+        }
+
+        private void MoveToPrevHit()
+        {
+            if (_matchAddresses.Count == 0)
+                return;
+
+            int target;
+            if (_matchCursor < 0)
+            {
+                var previous = MemorySearch.LastHitAtOrBefore(_matchAddresses, startAddr);
+                if (previous < 0)
+                    previous = _matchAddresses[_matchAddresses.Count - 1];  //Wrapped to the last
+                _matchCursor = _matchAddresses.IndexOf(previous);
+                target = previous;
+            }
+            else
+            {
+                _matchCursor = (_matchCursor - 1 + _matchAddresses.Count) % _matchAddresses.Count;
+                target = _matchAddresses[_matchCursor];
+            }
+
+            ShowHit(target);
+        }
+
+        private void ShowHit(int address)
+        {
+            var lastTopRow = System.Math.Max(0, EditingMemory.Size - RowLength * Lines);
+            var target = System.Math.Max(0, System.Math.Min(address, lastTopRow));
+
+            GotoAddress(target, false);
+
+            if (_searchResults != null && !_searchResults.IsDisposed)
+                _searchResults.SelectHit(_matchCursor);
+        }
+
+        private void btnResults_Click(object sender, EventArgs e)
+        {
+            if (_searchResults == null || _searchResults.IsDisposed)
+            {
+                _searchResults = new frmSearchResults(this);
+                _searchResults.FormClosed += new FormClosedEventHandler(_searchResults_FormClosed);
+                _searchResults.Show(this);
+            }
+            _searchResults.BringToFront();
+        }
+
+        private void _searchResults_FormClosed(object sender, FormClosedEventArgs e)
+        {
+            _searchResults = null;
         }
 
         private void txtStartAddress_Validating(object sender, CancelEventArgs e)
@@ -748,6 +844,16 @@ namespace VzEmulator
 
         private void frmMemoryView_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.KeyCode == Keys.F3)
+            {
+                if (e.Shift)
+                    MoveToPrevHit();
+                else
+                    MoveToNextHit();
+                e.Handled = true;
+                return;
+            }
+
             if (this.ActiveControl != null)
             {
                 //Search controls
@@ -763,8 +869,6 @@ namespace VzEmulator
                 return;
             }
 
-            //The decoded mode toggle. 'd' is not a hex digit, so intercepting it here
-            //cannot steal an edit keystroke from the byte editor below.
             if (e.Control && e.KeyCode == Keys.D)
             {
                 SetDecodedMode(!_decodedMode);
@@ -907,8 +1011,6 @@ namespace VzEmulator
         {
             IsFormClosing = true;
 
-            //The list is a window on this listing, so it cannot outlive it: a click in it would be
-            //a click on a form that has gone.
             if (_references != null)
                 _references.Close();
         }
@@ -918,9 +1020,6 @@ namespace VzEmulator
             this.ActiveControl = null;
         }
 
-        //Clicking the name a label was given is how the references to it are asked for. The name
-        //rather than the row, because the name is the thing that stands for an address: the row
-        //under a click is wherever the listing happened to be scrolled to.
         private void pictureBox1_MouseDown(object sender, MouseEventArgs e)
         {
             if (!_codeMode)
@@ -935,19 +1034,13 @@ namespace VzEmulator
             ShowReferencesTo(_rowAddresses[row]);
         }
 
-        //Which cell of the listing a click landed on. The painter works out the rectangle the
-        //screen is drawn into for itself, so the cell size is asked of it rather than assumed:
-        //the same arithmetic written twice is how a click starts landing on the wrong row.
+        //Which cell of the listing a click landed on.  
         private bool CellAt(Point location, out int row, out int column)
         {
             row = 0;
             column = 0;
 
-            //The text renderer is the one that drew the screen, so it is the one asked where the
-            //screen was drawn. This form is never in graphics mode, so there is only one to ask.
-            //A curving CRT profile insets the picture inside the rectangle it is scaled into,
-            //so the profile goes along for the ride and the mapping shrinks with it; bypassed
-            //filters draw full-bleed, so bypass asks for Off.
+ 
             var rect = _painter.TextModeRenderer.RenderedArea(pictureBox1.ClientSize.Width,
                 pictureBox1.ClientSize.Height);
             if (rect.Width < 1 || rect.Height < 1)
@@ -971,9 +1064,7 @@ namespace VzEmulator
             return true;
         }
 
-        //The instructions that branch or call an address, in a list you can go into. The
-        //references are marked in the listing at the same time, so the answer survives this window
-        //being closed: scrolling to one of them shows the reference where it was found.
+ 
         private void ShowReferencesTo(ushort address)
         {
             foreach (var reference in _disassembler.FindReferences(address))
@@ -983,9 +1074,7 @@ namespace VzEmulator
             if (name == null || name == "")
                 name = String.Format("0X{0:X4}", address);
 
-            //One window rather than one per click, so a second label does not bury the first under
-            //it. It is shown rather than displayed, because the listing behind it has to stay
-            //readable and clickable while the list is being walked.
+ 
             if (_references == null)
             {
                 _references = new frmReferences(this);
@@ -1000,31 +1089,24 @@ namespace VzEmulator
         private void _references_FormClosed(object sender, FormClosedEventArgs e)
         {
             _references = null;
-            _jumpHistory.Clear();
         }
 
-        //Whether there is anywhere to go back to. The list asks so it can grey the button out
-        //rather than let a click do nothing and leave the user wondering why.
         public bool CanGoBack
         {
             get { return _jumpHistory.Count > 0; }
         }
-
-        //Move the listing so the given instruction is the first row on screen, remembering where it
-        //was so the walk can be undone.
-        //
-        //The listing's end is widened rather than the jump refused. A reference is found by a scan
-        //of all of memory, so a call from the ROM into the middle of a program is normal, and
-        //refusing it would mean the commonest click in the window did nothing. Walking out of the
-        //listed range is what following a call into a library looks like, so the range grows to
-        //cover it rather than fighting it.
+         
         internal void GotoAddress(int address)
         {
-            //Walking into a reference is a deliberate look elsewhere, and following undoing it
-            //straight away would make the call tree impossible to walk.
+            GotoAddress(address, true);
+        }
+ 
+        internal void GotoAddress(int address, bool recordHistory)
+        {
             StopFollowing();
 
-            _jumpHistory.Push(startAddr);
+            if (recordHistory)
+                _jumpHistory.Push(startAddr);
 
             if (address > _codeEnd)
                 _codeEnd = (ushort)address;
@@ -1034,8 +1116,6 @@ namespace VzEmulator
             txtStartAddress.Text = string.Format("0X{0:X4}", startAddr);
         }
 
-        //Undo the last jump. Pressed until the history runs out, which leaves the listing where it
-        //was before any of them.
         internal void GoBack()
         {
             if (_jumpHistory.Count == 0)

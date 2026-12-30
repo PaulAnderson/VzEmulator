@@ -12,6 +12,7 @@ namespace VzEmulator.Screen
     internal class SearchResultsAnnotator : IAnnotator
     {
         public HashSet<int> SearchResults = new HashSet<int>();
+        public HashSet<int> SearchHits = new HashSet<int>();
 
         //The row the machine is executing, marked by the code view that follows it. Kept in its own
         //set and drawn in its own colour, because the code view marks both into the same screen and
@@ -26,7 +27,12 @@ namespace VzEmulator.Screen
         public void PostRender(int x, int y, int offset, int scale, byte c, Rectangle destRect, Graphics gr)
         {
 
-            if (SearchResults.Contains(offset))
+            //This search's own hits come first in the chain: a cell that a flux mark, a profiler
+            //mark and a search all cover should still read as a search hit at the moment the user
+            //is standing on a search result.
+            if (SearchHits.Contains(offset))
+                DrawMark(gr, destRect, scale, Color.FromArgb(128, 255, 165, 0), Color.FromArgb(128, 255, 200, 90));
+            else if (SearchResults.Contains(offset))
                 DrawMark(gr, destRect, scale, Color.FromArgb(128, 255, 255, 50), Color.FromArgb(128, 255, 255, 200));
             else if (PointerResults.Contains(offset))
                 DrawMark(gr, destRect, scale, Color.FromArgb(128, 90, 140, 255), Color.FromArgb(128, 255, 150, 200));

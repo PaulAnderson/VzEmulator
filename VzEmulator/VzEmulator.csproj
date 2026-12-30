@@ -9,29 +9,16 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
-    <!-- Properties\AssemblyInfo.cs is the checked-in source of truth for
-         title/version/InternalsVisibleTo; don't let the SDK generate a
-         competing set of attributes. -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <ApplicationIcon>UI Images\key2.ico</ApplicationIcon>
-    <!-- WFO1000 (new in the .NET 10 WinForms analyzers, error by default)
-         demands designer serialization configuration on every public
-         property of a Control; our custom controls are never used in the
-         designer, so the requirement doesn't apply.
-         CA1416: platform-compatibility noise for a windows-only app on
-         net10.0-windows; every call site is windows-only by definition. -->
     <NoWarn>$(NoWarn);WFO1000;CA1416</NoWarn>
   </PropertyGroup>
 
-  <!-- Release keeps the legacy TRACE;DEBUG;DEBUG_SOUND combination. -->
   <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
     <DefineConstants>TRACE;DEBUG;DEBUG_SOUND</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Upgraded from 1.0.6.0 (net40-Client, NU1202 on net10). 1.1.0 ships
-         netstandard2.0. Fallback if it ever drifts: vendor
-         packages\Z80dotNet.1.0.6.0\lib\net40-Client\Z80dotNet.dll here. -->
     <PackageReference Include="Z80dotNet" Version="1.1.0" />
   </ItemGroup>
 
@@ -56,8 +43,6 @@
     <Content Include="Roms\VZ300_PaulDos.rom">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <!-- Was a None item with CopyToOutputDirectory=Always, which never
-         copied; the app loads VZDOS.ROM from the output directory at runtime. -->
     <Content Include="Roms\VZDOS.ROM">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
