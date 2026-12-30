@@ -32,7 +32,7 @@ namespace VzEmulator.Debugger
         private const int HeightCap = 560;
         private const int MinWidth = 320;
         private const int TitleStripHeight = 26;
-        private const int Padding = 8;
+        private const int PaddingSize = 8;
         //How deep the listings go before they say they stopped: a card is a glance, not a
         //listing window, and the pinned card's scroll shows only what was built.
         private const int DisassemblyRowCap = 24;
@@ -115,7 +115,7 @@ namespace VzEmulator.Debugger
                 {
                     AutoSize = true,
                     BackColor = Color.FromArgb(214, 214, 220),
-                    Location = new Point(Padding, 4),
+                    Location = new Point(PaddingSize, 4),
                 };
                 var closeButton = new Button
                 {
@@ -203,10 +203,10 @@ namespace VzEmulator.Debugger
             int widest = 0;
             foreach (var line in cachedLines)
                 widest = Math.Max(widest, TextRenderer.MeasureText(line.Text, monoFont).Width);
-            int width = Math.Min(WidthCap, Math.Max(MinWidth, widest + Padding * 2));
+            int width = Math.Min(WidthCap, Math.Max(MinWidth, widest + PaddingSize * 2));
 
             int titleHeight = pinned ? TitleStripHeight : 0;
-            int capacity = Math.Max(1, (HeightCap - titleHeight - Padding * 2) / lineHeight);
+            int capacity = Math.Max(1, (HeightCap - titleHeight - PaddingSize * 2) / lineHeight);
             var lines = cachedLines;
             if (lines.Count > capacity)
             {
@@ -215,7 +215,7 @@ namespace VzEmulator.Debugger
                 cachedLines = lines;
             }
 
-            ClientSize = new Size(width, lines.Count * lineHeight + titleHeight + Padding * 2);
+            ClientSize = new Size(width, lines.Count * lineHeight + titleHeight + PaddingSize * 2);
             ApplySize();
         }
 
