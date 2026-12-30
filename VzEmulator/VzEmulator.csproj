@@ -40,9 +40,6 @@
     <Content Include="Roms\VZ300.ROM">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
-    <Content Include="Roms\VZ300_PaulDos.rom">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
     <Content Include="Roms\VZDOS.ROM">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </Content>
